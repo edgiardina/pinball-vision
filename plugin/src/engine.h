@@ -1,0 +1,94 @@
+// Watches pinball video and reports flips and drains. Finds the flippers itself, nothing to configure.
+// No OBS code in here, so the same engine runs in the plugin and in the command line test tool.
+//
+// Coordinates are "canvas" pixels: the video scaled to fit 1920x1080, anchored top left.
+// Times are seconds, frame times inside the tracker are in 60ths of a second.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace pv {
+struct V2 { double x = 0, y = 0; };
+struct Box { int x = 0, y = 0, w = 0, h = 0, outW = 0, outH = 0, gen = 0; };   // region the ball model wants, and the size to scale it to
+struct Hit { double s; V2 p, tip; int f; double t; };
+struct Arm { V2 p, low, high; double L = 0, rest = 0, up = 0, score = 0; int n = 0; bool moves = false; };
+struct Pt { double f, x, y, s; int idx; };
+struct Track { std::vector<Pt> q; bool judged = false; };
+struct Event { std::string type, side; double t = 0; };                          // type: "flip", "drain", "ready", "lost"
+
+struct Tally { int flipsL = 0, flipsR = 0, saves = 0; std::map<std::string, int> drains; long long points = 0; double play = 0; int drainTotal() const; void add(const Tally &o, int sign = 1); };
+struct Stats {
+	Tally ballT, game, all; std::map<int, Tally> players;                     // everything is always counted, "show" only picks what the overlay gets
+	int lastBallFlips = 0, flippers = 0, player = 1, ball = 0; long long score = -1;
+	std::string lastDrain; bool ready = false;
+	void each(const std::function<void(Tally &)> &f);
+	std::string json(int show = 3) const;                                    // 0 this ball, 1 this player, 2 this game, 3 everything
+};
+
+class TextReader; class Board;
+class Net;
+class Engine {
+public:
+	Engine(const std::wstring &dataDir, bool gpu);
+	~Engine();
+	static bool loadRuntime(const std::wstring &dllDir, std::string &err);
+
+	Box box() const;                                                         // w == 0 until the flippers are found
+	void feedCrop(const uint8_t *bgra, int stride, double t, int gen);       // every frame, call before feedWide for the same frame
+	void feedWide(const uint8_t *bgra, int stride, double t);                // 960x540, about 4 times a second
+	void feedScreen(const uint8_t *bgra, int stride, double t);              // 1920x1080, about twice a second
+	void finish();                                                           // end of file: settle what's still pending
+	void reset();
+	Stats stats() const;
+	std::vector<Arm> arms() const;
+	std::function<void(const Event &)> onEvent;
+	double msCrop = 0, msWide = 0, msText = 0;                                           // running averages
+	std::string device;
+
+private:
+	struct Watch;                                                            // per-flipper up/down reader
+	void regroup(double t);
+	bool visible(double t) const;
+	void link(std::vector<Pt> &d, double f);
+	void judge(double f, bool end);
+	bool passes(const Track &t, std::string &side) const;
+	void chain(std::vector<Arm> &l, std::vector<Arm> &r) const;
+	void readFlippers(const std::vector<float> &gray, double t);
+	void teachFlippers(const std::vector<Hit> &h, double t);
+	void flip(int side, double t);
+	void newBall(double since);
+	bool playing(double t) const;
+	void emit(const std::string &type, const std::string &side, double t);
+
+	mutable std::mutex mx;
+	Box bx;
+	Stats st;
+	std::vector<Arm> cur;
+	Arm left, right;
+	bool have = false;
+	std::unique_ptr<Net> wide, ball;
+	std::wstring dir;
+	bool gpu;
+	std::deque<Hit> hits;
+	std::deque<std::pair<int, double>> wideTimes;
+	int wideN = 0, cropN = 0;
+	double lastSeen = -1e9;
+	struct Gray { double t; std::vector<float> g; };
+	std::deque<Gray> grays;
+	std::vector<std::shared_ptr<Track>> tracks, live;
+	struct Cand { double f; std::string side; };
+	std::deque<Cand> pending;
+	std::vector<std::unique_ptr<Watch>> watch;
+	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::recursive_mutex smx;
+	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
+	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}; std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1; bool playerKnown = false;
+	std::deque<double> recent[2];                                            // recent flip times, left and right
+};
+}

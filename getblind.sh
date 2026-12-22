@@ -1,0 +1,3 @@
+n=$1; s=$(awk "BEGIN{print int($3*$4)}"); e=$((s+120))
+timeout 280 "C:/Python312/python.exe" -m yt_dlp --no-playlist --no-warnings --no-progress -f "bv*[height<=1080][vcodec^=avc1]/bv*[height<=1080]" --download-sections "*$s-$e" --remux-video mkv -o "data_blind/b_$n.%(ext)s" "https://www.youtube.com/watch?v=$2" > "data_blind/$n.log" 2>&1
+ls "data_blind/b_$n.mkv" >/dev/null 2>&1 && echo "ok $n $(ffprobe -v error -select_streams v -show_entries stream=width,height,avg_frame_rate:format=duration -of csv=p=0 data_blind/b_$n.mkv | tr '\n' ' ')" || echo "FAIL $n $(tail -1 data_blind/$n.log | cut -c1-150)"
