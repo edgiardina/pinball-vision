@@ -103,3 +103,7 @@ I also make [Pinventory](https://pinventory.app). Pinventory helps you keep trac
 | Other Python files | Experiments, labels and check images |
 
 The [plugin README](plugin/README.md) tells you how to build the plugin. The repository does not contain the videos. `plugin/setup.ps1` downloads the build dependencies and the models.
+
+## License
+
+The source code and the flipper and ball models have the [MIT License](LICENSE). Other parts of the download have their own licenses: ONNX Runtime (MIT), DirectML (Microsoft license) and the PP-OCRv4 text models (Apache License 2.0). The license files are in the `data` folder of the plugin. OBS has the GPL license, version 2 or later.
