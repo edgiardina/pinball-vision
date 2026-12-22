@@ -101,4 +101,4 @@ I also make [Pinventory](https://pinventory.app). Pinventory helps you keep trac
 | `export_onnx.py` | Export of the models for the plugin |
 | Other Python files | Experiments, labels and check images |
 
-The [plugin README](plugin/README.md) tells you how to build the plugin. The repository does not contain the videos, the build dependencies or the model files. To get the model files, copy the `.onnx` files from the release zip into `plugin/data`.
+The [plugin README](plugin/README.md) tells you how to build the plugin. The repository does not contain the videos. `plugin/setup.ps1` downloads the build dependencies and the models.

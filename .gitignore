@@ -1,9 +1,9 @@
-data/
-out/
+/data/
+/out/
 __pycache__/
 .venv/
-data_new/
-data_blind/
+/data_new/
+/data_blind/
 plugin/deps/
 plugin/testobs/
 plugin/bin/
@@ -14,6 +14,6 @@ plugin/obj/
 plugin/objb/
 plugin/dist/
 plugin/data/*.onnx
-data_live/
+/data_live/
 plugin/obj2/
 plugin/run3/

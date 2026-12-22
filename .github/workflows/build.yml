@@ -1,0 +1,56 @@
+# Builds the plugin on every push. A version tag such as v0.1.1 also publishes a release.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the dependencies and models
+        run: ./setup.ps1
+      - name: Build the plugin and the test tool
+        run: |
+          cmd /c .\build.bat plugin; if ($LASTEXITCODE) { exit 1 }
+          cmd /c .\build.bat; if ($LASTEXITCODE) { exit 1 }
+      - name: Check that the models load and run
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          ffmpeg -v error -f lavfi -i testsrc=size=1280x720:rate=60:duration=2 -y test.mp4
+          $out = ./bin/pinball_cli.exe data test.mp4 0 cpu | Out-String
+          $out; if ($LASTEXITCODE -or $out -notmatch 'frames 120') { throw 'the engine did not run' }
+      - name: Package
+        run: python package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinball-vision
+          path: plugin/dist/pinball-vision.zip
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinball-vision
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/pinball-vision.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Pinball Vision ${TAG#v}" --generate-notes

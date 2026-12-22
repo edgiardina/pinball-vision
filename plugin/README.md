@@ -59,8 +59,22 @@ window.addEventListener('pinballStats', e => console.log(e.detail.flips_left));
 
 ## Build
 
-1. Put the ONNX Runtime, DirectML and OBS source packages in `deps`.
-2. Run `mklibs.bat` one time.
-3. Run `..\export_onnx.py` to make the model files.
-4. Run `build.bat plugin` to build the plugin. Run `build.bat` to build the test tool.
-5. Run `package.py` to make the zip file.
+You need Visual Studio with the C++ tools, PowerShell 7 and Python.
+
+1. Run `setup.ps1`. It downloads the OBS headers, ONNX Runtime, DirectML and the models.
+2. Run `build.bat plugin` to build the plugin.
+3. Run `package.py` to make the zip file.
+
+Run `build.bat` to build the test tool. Run `build.bat tools` to build the score tools.
+
+## Make a release
+
+GitHub builds the plugin after each push that changes code. Open the run on the **Actions** tab to download the test build.
+
+A version tag makes a release:
+
+1. Do the drain check on the test clips.
+2. Run `git tag v0.1.1`. Use the new version number.
+3. Run `git push origin v0.1.1`.
+
+After you train the models again, make a new models release. Then change the release name in `setup.ps1` and the values in `data/models.sha256`.

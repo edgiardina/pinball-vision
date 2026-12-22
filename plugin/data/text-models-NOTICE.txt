@@ -1,0 +1,3 @@
+text_find.onnx and text_read.onnx are the PP-OCRv4 text detection and recognition models from PaddleOCR,
+Copyright (c) PaddlePaddle Authors, converted to ONNX by the RapidOCR project. Both are licensed under the
+Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
