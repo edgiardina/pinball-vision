@@ -1,10 +1,91 @@
 # Pinball Vision
 
-An OBS plugin that reads a pinball video source. It counts flips, finds the type of each drain, and reads the score, the player and the ball number. It does not need setup for each game. It does not use the internet, an account or an API key.
+Pinball Vision is an OBS plugin for pinball streams. It looks at your video and shows live stats on the stream:
 
-The [plugin README](plugin/README.md) tells you how to install, use and build the plugin.
+- Score, player and ball number
+- Points per minute
+- Left flips, right flips, and flips for the current ball
+- Number and percentage of left outlane, center and right outlane drains
+- Number of saved balls
 
-## Contents
+It finds the flippers and the score without setup for each game. It does not use the internet, an account or an API key. All the work occurs on your computer.
+
+![The stats overlay with example numbers](docs/overlay.png)
+
+This is an early version. It makes mistakes on some games. See [Limits](#limits).
+
+## What you need
+
+- 64-bit Windows 10 or Windows 11
+- OBS 33 or later (tested with OBS 33.0.3)
+- A graphics card that supports DirectX 12 (tested only with an NVIDIA RTX 3080 Ti)
+- A video that shows the full playfield from above, with both flippers visible
+- The game display in the same video, if you want the score, the player and the ball number
+
+## Install
+
+1. Download [pinball-vision.zip](https://github.com/edgiardina/pinball-vision/releases/latest/download/pinball-vision.zip).
+2. Right-click the zip file and select **Properties**. If there is an **Unblock** box, select it and click **OK**.
+3. Close OBS.
+4. Press the Windows key and R together. Type `C:\ProgramData\obs-studio` and press Enter. If Windows cannot find the folder, install OBS and open it one time.
+5. Open the `plugins` folder. Make this folder if it does not exist.
+6. Extract the zip file into the `plugins` folder.
+7. Make sure that this file exists: `C:\ProgramData\obs-studio\plugins\pinball-vision\pinball-vision.dll`.
+8. Open OBS.
+
+## Use
+
+1. Right-click the source that shows the playfield. Select **Filters**.
+2. Below **Effect Filters**, click **+** and add **Pinball Vision**.
+3. Click **Add the stats overlay to this scene**.
+4. Close the filter window. Move the overlay to a position that does not hide the flippers.
+5. Play. The overlay shows "Finding the flippers" until the plugin sees the flippers move.
+
+If the playfield and the game display are different cameras, put both cameras in one scene. Then add the filter to that scene.
+
+### Try it without a game
+
+Add a **Media Source** and select a recording of a pinball game. Add the filter to that source.
+
+### Select which stats to show
+
+Open the filter settings and use **Show stats for**. You can select this ball, this player, this game, or everything since the last reset. The plugin always counts all four. **Reset the stats** sets all the counts to zero.
+
+### Make your own layout
+
+You can show one value in a text source, or make your own overlay in HTML. The [plugin README](plugin/README.md) gives the names of the values.
+
+## What to expect
+
+- A drain shows approximately 4 seconds after the ball is gone. This delay prevents false drains.
+- The score shows after it increases a few times. This frequently takes 10 to 40 seconds.
+- A change of player shows after the new player scores a few times. The plugin then moves the flips to the correct player.
+
+## Limits
+
+- The plugin cannot read the score on some games. The overlay then hides the score.
+- The plugin can show a bonus value as the score for a short time.
+- The ball number does not show if the plugin cannot read it and did not see the start of the game.
+- During multiball, a drain counts only if no ball stays in play.
+- Without a DirectX 12 graphics card, the plugin is too slow for a 60 fps video.
+
+## If there is a problem
+
+| Problem | What to do |
+|---|---|
+| **Pinball Vision** is not in the filter list | Make sure that the file in step 7 of the installation exists. Then start OBS again. |
+| The overlay button does nothing | Add a **Browser** source. Select **Local file**. Select `overlay.html` in `C:\ProgramData\obs-studio\plugins\pinball-vision\data`. Set the width to 460 and the height to 500. |
+| The overlay stays on "Finding the flippers" | Make sure that the video shows both flippers and that no overlay hides them. |
+| The score does not show | Make sure that the source with the filter also shows the game display. |
+| OBS becomes slow | Remove the filter from the source. |
+
+To report a problem, [open an issue](https://github.com/edgiardina/pinball-vision/issues). Give the name of the game. Attach the OBS log if you can (**Help**, then **Log Files**).
+
+## Remove the plugin
+
+Close OBS. Delete the folder `C:\ProgramData\obs-studio\plugins\pinball-vision`.
+
+## Source code
 
 | Path | Contents |
 |---|---|
@@ -12,12 +93,6 @@ The [plugin README](plugin/README.md) tells you how to install, use and build th
 | `plugin/data/overlay.html` | Stats overlay |
 | `net.py`, `train.py`, `ball_train.py` | Training of the flipper and ball models |
 | `export_onnx.py` | Export of the models for the plugin |
-| `cmpc.py`, `cmp.py` | Comparison of the results with drains that were checked by eye |
 | Other Python files | Experiments, labels and check images |
 
-## Files that are not in this repository
-
-The repository does not contain the videos, the trained models or the build dependencies. The plugin does not operate without these model files in `plugin/data`:
-
-- `flippers.onnx` and `ball.onnx`: `export_onnx.py` makes these files from the trained weights in `out`.
-- `text_find.onnx` and `text_read.onnx`: these are the PP-OCRv4 detection and recognition models from the `rapidocr_onnxruntime` 1.4.4 package.
+The [plugin README](plugin/README.md) tells you how to build the plugin. The repository does not contain the videos, the build dependencies or the model files. To get the model files, copy the `.onnx` files from the release zip into `plugin/data`.
