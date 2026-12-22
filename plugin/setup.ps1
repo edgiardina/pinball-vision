@@ -16,6 +16,11 @@ if (!(Test-Path deps/obs.zip)) { Invoke-WebRequest 'https://github.com/obsprojec
 Expand-To deps/ort.zip deps/ort; Expand-To deps/dml.zip deps/dml; Expand-To deps/obs.zip deps/obs
 Copy-Item deps/ort/runtimes/win-x64/native/onnxruntime.dll, deps/dml/bin/x64-win/DirectML.dll bin
 
+# Inno Setup makes the installer. The portable option keeps it inside deps, with nothing installed on this PC.
+Get-Checked 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' 'deps/inno.exe' 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+if (!(Test-Path deps/inno/ISCC.exe)) { Start-Process -Wait (Resolve-Path deps/inno.exe) -ArgumentList '/PORTABLE=1','/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER',"/DIR=`"$PWD\deps\inno`"" }
+if (!(Test-Path deps/inno/ISCC.exe)) { throw 'Inno Setup did not unpack' }
+
 foreach ($l in Get-Content data/models.sha256) {
 	$sha, $name = $l -split '\s+'
 	Get-Checked "https://github.com/edgiardina/pinball-vision/releases/download/models-v1/$name" "data/$name" $sha

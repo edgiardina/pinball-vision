@@ -8,7 +8,7 @@ Pinball Vision is an OBS plugin for pinball streams. It looks at your video and 
 - Number and percentage of left outlane, center and right outlane drains
 - Number of saved balls
 
-It finds the flippers and the score without setup for each game. It does not use the internet, an account or an API key. All the work occurs on your computer.
+It finds the flippers and the score without setup for each game. It does not use an account or an API key. All the work occurs on your computer. The plugin uses the internet only when you click **Check for updates**.
 
 ![The stats overlay with example numbers](docs/overlay.png)
 
@@ -24,14 +24,26 @@ This is an early version. It makes mistakes on some games. See [Limits](#limits)
 
 ## Install
 
-1. Download [pinball-vision.zip](https://github.com/edgiardina/pinball-vision/releases/latest/download/pinball-vision.zip).
-2. Right-click the zip file and select **Properties**. If there is an **Unblock** box, select it and click **OK**.
-3. Close OBS.
-4. Press the Windows key and R together. Type `C:\ProgramData\obs-studio` and press Enter. If Windows cannot find the folder, install OBS and open it one time.
-5. Open the `plugins` folder. Make this folder if it does not exist.
-6. Extract the zip file into the `plugins` folder.
-7. Make sure that this file exists: `C:\ProgramData\obs-studio\plugins\pinball-vision\pinball-vision.dll`.
-8. Open OBS.
+1. Close OBS.
+2. Download [pinball-vision-setup.exe](https://github.com/edgiardina/pinball-vision/releases/latest/download/pinball-vision-setup.exe) and open it.
+3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. Windows shows this message because the installer does not have a digital signature.
+4. Follow the steps in the installer. Then open OBS.
+
+### Install without the installer
+
+1. Close OBS.
+2. Download [pinball-vision.zip](https://github.com/edgiardina/pinball-vision/releases/latest/download/pinball-vision.zip).
+3. Right-click the zip file and select **Properties**. If there is an **Unblock** box, select it and click **OK**.
+4. Extract the zip file into `C:\ProgramData\obs-studio\plugins`. Make this folder if it does not exist.
+5. Make sure that this file exists: `C:\ProgramData\obs-studio\plugins\pinball-vision\pinball-vision.dll`.
+
+## Update
+
+1. Open the filter settings and click **Check for updates**.
+2. If there is a new version, click the **Update** button.
+3. Close OBS. The new version installs in a few seconds. Then open OBS again.
+
+Versions 0.1.0 and 0.1.1 do not have this button. To update them, use the installer.
 
 ## Use
 
@@ -74,7 +86,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 
 | Problem | What to do |
 |---|---|
-| **Pinball Vision** is not in the filter list | Make sure that the file in step 7 of the installation exists. Then start OBS again. |
+| **Pinball Vision** is not in the filter list | Close OBS and install the plugin again. Then open OBS. |
 | The overlay button does nothing | Add a **Browser** source. Select **Local file**. Select `overlay.html` in `C:\ProgramData\obs-studio\plugins\pinball-vision\data`. Set the width to 460 and the height to 500. |
 | The overlay stays on "Finding the flippers" | Make sure that the video shows both flippers and that no overlay hides them. |
 | The score does not show | Make sure that the source with the filter also shows the game display. |
@@ -84,7 +96,9 @@ To report a problem, [open an issue](https://github.com/edgiardina/pinball-visio
 
 ## Remove the plugin
 
-Close OBS. Delete the folder `C:\ProgramData\obs-studio\plugins\pinball-vision`.
+Close OBS. In Windows **Settings**, open **Apps**, then **Installed apps**. Find **Pinball Vision for OBS** and select **Uninstall**.
+
+If you used the zip file, delete the folder `C:\ProgramData\obs-studio\plugins\pinball-vision`.
 
 ## Buy me a beer
 

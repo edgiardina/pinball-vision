@@ -1,14 +1,10 @@
 # Pinball Vision for OBS
 
-This plugin reads a pinball video source. It counts flips, finds the type of each drain, and reads the score, the player and the ball number from the game display. It finds the flippers without setup. It does not use the internet, an account or an API key.
+This plugin reads a pinball video source. It counts flips, finds the type of each drain, and reads the score, the player and the ball number from the game display. It finds the flippers without setup. It does not use an account or an API key. It uses the internet only when you click **Check for updates**.
 
-## Install
+## Install and update
 
-1. Close OBS.
-2. Extract `pinball-vision.zip` into `C:\ProgramData\obs-studio\plugins`. Make the folder if it does not exist.
-3. Open OBS.
-
-The plugin operates on 64-bit Windows. It was tested with OBS 33.0.3. OBS 33 or later is necessary.
+Refer to the [main README](../README.md#install).
 
 ## Use
 
@@ -63,7 +59,7 @@ You need Visual Studio with the C++ tools, PowerShell 7 and Python.
 
 1. Run `setup.ps1`. It downloads the OBS headers, ONNX Runtime, DirectML and the models.
 2. Run `build.bat plugin` to build the plugin.
-3. Run `package.py` to make the zip file.
+3. Run `package.py` to make the zip file and the installer.
 
 Run `build.bat` to build the test tool. Run `build.bat tools` to build the score tools.
 

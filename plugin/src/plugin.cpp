@@ -10,6 +10,10 @@
 #include <deque>
 #include <thread>
 #include "engine.h"
+#include "update.h"
+#ifndef PV_VERSION
+#define PV_VERSION "0.0.0"
+#endif
 
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_name(void) { return "Pinball Vision"; }
@@ -81,6 +85,10 @@ static void work(Filter *f) {
 	blog(LOG_INFO, "[pinball-vision] models loaded, running on the %s", e->device.c_str());
 	e->onEvent = [](const pv::Event &x) { if (x.type != "flip") blog(LOG_INFO, "[pinball-vision] %.2f %s %s", x.t, x.type.c_str(), x.side.c_str()); };
 	{ std::lock_guard<std::mutex> l(f->boxMx); f->status = "Looking for the flippers..."; }
+#ifdef PV_UPDATE_API      // test builds press the update buttons themselves
+	pv::updateCheck(f->self); for (int i = 0; i < 100 && pv::updateState().step == pv::UpdateStep::Checking; i++) Sleep(50);
+	Sleep(200); if (pv::updateState().step == pv::UpdateStep::Available) pv::updateDownload(f->self);
+#endif
 	f->screenTh = std::thread(readScreen, f, e.get());
 	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); f->stop = true; } f->scCv.notify_all(); f->screenTh.join(); } } join{f};
 	f->ok = true; std::string last; double lastSend = -10, lastLog = 0;
@@ -148,6 +156,18 @@ static obs_properties_t *props(void *d) {
 	auto l = obs_properties_add_list(p, "show", "Show stats for", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(l, "This ball", 0); obs_property_list_add_int(l, "This player", 1); obs_property_list_add_int(l, "This game", 2); obs_property_list_add_int(l, "Everything since the last reset", 3);
 	obs_properties_add_button(p, "reset", "Reset the stats", [](obs_properties_t *, obs_property_t *, void *d) { ((Filter *)d)->wantReset = true; return false; });
+	auto u = pv::updateState(); auto say = [&](const std::string &t) { obs_properties_add_text(p, "update_status", t.c_str(), OBS_TEXT_INFO); };
+	auto check = [&] { obs_properties_add_button(p, "update", "Check for updates", [](obs_properties_t *, obs_property_t *, void *d) { pv::updateCheck(((Filter *)d)->self); obs_source_update_properties(((Filter *)d)->self); return false; }); };
+	switch (u.step) {
+	case pv::UpdateStep::Idle: say("Version " PV_VERSION); check(); break;
+	case pv::UpdateStep::Checking: say("Checking for updates..."); break;
+	case pv::UpdateStep::Newest: say("Version " PV_VERSION " is the newest version."); check(); break;
+	case pv::UpdateStep::Available: say("Version " + u.version + " is available. You have " PV_VERSION ".");
+		obs_properties_add_button(p, "update", ("Update to " + u.version + " when OBS closes").c_str(), [](obs_properties_t *, obs_property_t *, void *d) { pv::updateDownload(((Filter *)d)->self); obs_source_update_properties(((Filter *)d)->self); return false; }); break;
+	case pv::UpdateStep::Downloading: say("Downloading version " + u.version + ", " + std::to_string(u.percent) + "%"); break;
+	case pv::UpdateStep::Ready: say("Version " + u.version + " will install when you close OBS."); break;
+	case pv::UpdateStep::Failed: say(u.error); check(); break;
+	}
 	return p;
 }
 
@@ -161,10 +181,12 @@ static void destroy(void *d) {
 	obs_enter_graphics(); for (auto &s : f->shots) gs_stagesurface_destroy(s.s); gs_texrender_destroy(f->tr); obs_leave_graphics(); delete f;
 }
 bool obs_module_load(void) {
+	pv::updateCleanup();
 	static obs_source_info i = {};
 	i.id = "pinball_vision_filter"; i.type = OBS_SOURCE_TYPE_FILTER; i.output_flags = OBS_SOURCE_VIDEO;
 	i.get_name = [](void *) { return "Pinball Vision"; }; i.create = create; i.destroy = destroy; i.video_render = render; i.get_properties = props;
 	i.get_defaults = [](obs_data_t *d) { obs_data_set_default_int(d, "show", 2); }; i.update = [](void *d, obs_data_t *s) { ((Filter *)d)->show = (int)obs_data_get_int(s, "show"); };
 	i.video_tick = [](void *d, float) { ((Filter *)d)->fresh = true; };
-	obs_register_source(&i); blog(LOG_INFO, "[pinball-vision] loaded"); return true;
+	obs_register_source(&i); blog(LOG_INFO, "[pinball-vision] version %s loaded", PV_VERSION); return true;
 }
+void obs_module_unload(void) { pv::updateFinish(); }
