@@ -18,7 +18,7 @@ jobs:
         shell: pwsh
         working-directory: plugin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Get the dependencies and models
         run: ./setup.ps1
       - name: Build the plugin and the test tool
@@ -33,7 +33,7 @@ jobs:
           $out; if ($LASTEXITCODE -or $out -notmatch 'frames 120') { throw 'the engine did not run' }
       - name: Package
         run: python package.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pinball-vision
           path: plugin/dist/pinball-vision.zip
@@ -45,7 +45,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: pinball-vision
           path: dist
