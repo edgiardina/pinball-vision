@@ -85,6 +85,12 @@ To report a problem, [open an issue](https://github.com/edgiardina/pinball-visio
 
 Close OBS. Delete the folder `C:\ProgramData\obs-studio\plugins\pinball-vision`.
 
+## Buy me a beer
+
+Pinball Vision is free. If you like it and want to buy me a beer, you can [sponsor me on GitHub](https://github.com/sponsors/edgiardina).
+
+I also make [Pinventory](https://pinventory.app). Pinventory helps you keep track of your pinball machines, for a collection at home or a route of games on location.
+
 ## Source code
 
 | Path | Contents |
