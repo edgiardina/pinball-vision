@@ -416,14 +416,16 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 			if (at - endAt > 60) { endAt = at; newBall(at - 5); }
 			std::lock_guard<std::mutex> l(mx); st.game = st.ballT; st.players.clear(); st.players[st.player] = st.ballT; ballOf.clear(); ballOf[st.player] = 1; st.ball = 1; freshGame = true; board->ball = 0;
 		}
+		if (w == "lower") return;
 		emit(w, w == "ball" ? std::to_string(board->ball) : w == "player" ? std::to_string(board->player) : "", at);
 	};
 	Box b = box(); double L = b.w ? std::max(left.L, right.L) : 0; board->feed(x, t, b.x, b.x + b.w, b.w ? b.y - 20 * L : 1e9, ended.exchange(false));
 	{ std::lock_guard<std::mutex> l(mx); st.score = board->score; if (lastScreen > 0 && t > lastScreen && t - lastScreen < 3 && playing(t)) st.each([&](Tally &a) { a.play += t - lastScreen; }); }
+	if (readyAt < 0 && box().w) readyAt = t;                                 // a drain from before we could see the flippers isn't ours to count
 	lastScreen = t;
 	// A bonus screen with no drain just before it means we missed the drain. Count it, but don't guess which way it went.
 	if (bonusAt > 0 && t - bonusAt > 8) {
-		bool seen = false; { std::lock_guard<std::mutex> l(mx); for (double q : drainTimes) seen |= q > bonusAt - 14 && q < bonusAt + 3; if (!seen) { auto me = st.ballT; st.each([](Tally &a) { a.drains["unknown"]++; }); st.ballT = me; st.lastDrain = "unknown"; } }
+		bool seen = false; { std::lock_guard<std::mutex> l(mx); for (double q : drainTimes) seen |= q > bonusAt - 14 && q < bonusAt + 3; seen |= readyAt < 0 || bonusAt < readyAt + 15; if (!seen) { auto me = st.ballT; st.each([](Tally &a) { a.drains["unknown"]++; }); st.ballT = me; st.lastDrain = "unknown"; } }
 		if (!seen) emit("drain", "unknown", bonusAt); bonusAt = -1;
 	}
 }

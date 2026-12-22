@@ -88,7 +88,7 @@ private:
 	std::vector<std::unique_ptr<Watch>> watch;
 	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::recursive_mutex smx;
 	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
-	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}; std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1; bool playerKnown = false;
+	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}; std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1, readyAt = -1; bool playerKnown = false;
 	std::deque<double> recent[2];                                            // recent flip times, left and right
 };
 }

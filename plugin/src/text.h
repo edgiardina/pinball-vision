@@ -20,7 +20,7 @@ private:
 };
 // One spot on screen that shows a number
 struct Place {
-	double r, y, h; long long cur = -1, cand = -1, before = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
+	double r, y, h; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
 	long long read(long long v, double t, bool ended);                                   // points gained, 0 if it restarted lower, -1 if nothing changed
 	bool steady(double t) const { return t - lastSeen < 12 && seen > .7 * (t - first) && seen > 6; }   // on screen most of the time, not a pop-up
 	bool isScore() const { return up >= 3 && up >= 3 * down && up >= 4 * dips && cur >= 100; }
@@ -28,7 +28,7 @@ struct Place {
 class Board {
 public:
 	std::function<void(long long points, double t)> onPoints;
-	std::function<void(const std::string &what, double t)> onEvent;          // "saved", "bonus", "ball", "player", "newgame"
+	std::function<void(const std::string &what, double t)> onEvent;          // "saved", "bonus", "ball", "player", "newgame", "lower"
 	int ball = 0, player = 0; bool turned = false; long long score = -1;
 	void feed(const std::vector<Text> &x, double t, double px0, double px1, double py0, bool ballEnded);
 	bool tracking() const { return active >= 0; }

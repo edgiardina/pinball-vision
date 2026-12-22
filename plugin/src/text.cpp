@@ -72,7 +72,7 @@ long long Place::read(long long v, double t, bool ended) {
 	if (lost(v, cur)) return -1;                                                  // a still display repeats the same misread for as long as you like
 	low.erase(std::remove_if(low.begin(), low.end(), [&](long long q) { return q > v; }), low.end()); low.push_back(v);                  // lower and climbing by itself: new game, or another player on a shared display
 	if (low.size() >= (ended ? 8 : 40)) {                                // without a ball ending first it's nearly always a misread digit
-		 cur = before = v; down++; low.clear(); last = t; return 0; }
+		 was = cur; cur = before = v; down++; low.clear(); last = t; return 0; }
 	return -1;
 }
 static std::string upper(const std::string &s) { std::string u; for (char c : s) if (c != ' ') u += (char)toupper((unsigned char)c); return u; }
@@ -105,13 +105,15 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 		size_t dot = x.s.rfind('.'); if (!ok || d.size() < 2 || d.size() > 11 || (dot != std::string::npos && x.s.size() - dot - 1 < 3 && x.s.size() - dot - 1 > 0)) continue;
 		int i = -1; for (size_t j = 0; j < P.size() && i < 0; j++) if (std::abs(P[j].y - x.ry) < .7 * P[j].h && std::abs(P[j].r - x.r) < 1.3 * P[j].h) i = (int)j;
 		if (i < 0) { if (P.size() > 300) P.erase(std::remove_if(P.begin(), P.end(), [&](Place &p) { return !p.isScore() && t - p.lastSeen > 60; }), P.end()), active = -1; P.push_back({x.r, x.ry, std::max(8., x.h)}); P.back().first = t; i = (int)P.size() - 1; }
-		Place &p = P[i]; p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT < 45); if (g < 0 || !p.isScore()) continue;
+		Place &p = P[i]; p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT > 10 && t - endT < 60);                  // the next ball can't score any sooner, and bonus counts use the same spot on some games
+		 if (g < 0 || !p.isScore()) continue;
 		if (i != active) {
 			// Only one player scores at a time, so another number can only take over once the ball has ended
 			bool take = !p.steady(t) || (p.cur % 10 && p.up < 8) ? false : active < 0 || P[active].dips * 4 > P[active].up || (g > 0 && p.up > 2 * P[active].up) || (g > 0 && P[active].up < 8 && p.cur > 4 * P[active].cur) || (g > 0 && endedSince && t - P[active].last > 3 && p.cur > P[active].cur / 200);
 			if (!take) continue; bool turn = active >= 0 && endedSince; active = i; endedSince = false; score = p.cur; player = 0; turned = turn; number(t); turned = false; if (onPoints) onPoints(turn ? p.cur - p.before : g, t); continue;
 		}
-		score = p.cur; number(t); if (g == 0) { if (onEvent) onEvent("newgame", t); } else if (onPoints) onPoints(g, t);
+		score = p.cur; number(t); if (g == 0) { if (onEvent) onEvent(p.cur < p.was / 8 ? "newgame" : "lower", t); }      // a new game starts near zero, anything else is a misread or another player on a shared display
+		 else if (onPoints) onPoints(g, t);
 	}
 }
 }

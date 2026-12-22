@@ -66,6 +66,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 - The plugin cannot read the score on some games. The overlay then hides the score.
 - The plugin can show a bonus value as the score for a short time.
 - The ball number does not show if the plugin cannot read it and did not see the start of the game.
+- Some games show the current player in one large score display. On these games, a change of player can look like a new game and set the "This game" stats to zero.
 - During multiball, a drain counts only if no ball stays in play.
 - Without a DirectX 12 graphics card, the plugin is too slow for a 60 fps video.
 
