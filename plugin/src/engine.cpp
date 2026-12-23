@@ -225,6 +225,8 @@ void Engine::regroup(double t) {
 	auto A = group(use); Arm l, r;
 	if (!facing(A, l, r)) return;
 	double L = std::max(l.L, r.L);
+	// A second camera can show the same flippers next to the playfield. Nothing on the playfield is this far outside the main pair.
+	A.erase(std::remove_if(A.begin(), A.end(), [&](const Arm &a) { return a.p.x < l.p.x - 3 * L || a.p.x > r.p.x + 3 * L; }), A.end());
 	if (have && !moved && (dist(l.p, left.p) > 24 || dist(r.p, right.p) > 24)) {
 		// A different pair scores better although the old one is still in view, e.g. it was an upper pair. Need real evidence for that.
 		if (std::min(l.n, r.n) < 24) return;
