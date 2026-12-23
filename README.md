@@ -7,7 +7,7 @@ Pinball Vision is an OBS plugin for pinball streams. It looks at your video and 
 - Left flips, right flips, and flips for the current ball
 - Number and percentage of left outlane, center and right outlane drains
 - Number of saved balls
-- A heatmap of the ball after each drain
+- A slow motion replay of the last drain, and a heatmap of the ball
 
 It finds the flippers and the score without setup for each game. It does not use an account or an API key. All the work occurs on your computer. The plugin uses the internet only when you click **Check for updates**.
 
