@@ -39,7 +39,7 @@ def one(n, k=200):
             g = lambda D: np.array([(a-x0-cx, c-y0-cy) for a, c in D.get(i, [])], np.float32).reshape(-1, 2); out.append((J, g(P), g(X), L))
     p.stdout.close(); p.kill(); return n, out
 if __name__ == "__main__":
-    T = {os.path.basename(p)[:-4] for p in glob.glob(t2_label.D.replace("train/", "test/")+"*.mkv")}; N = sorted(os.path.basename(p)[:-5-len(t2_label.TAG)] for p in glob.glob(f"out/t2/z/*.{t2_label.TAG}.pkl")); N = [n for n in N if n not in T]; D = {}
+    T = {os.path.basename(p)[:-4] for d in ("test/", "blind/") for p in glob.glob(t2_label.D.replace("train/", d)+"*.mkv")}; N = sorted(os.path.basename(p)[:-5-len(t2_label.TAG)] for p in glob.glob(f"out/t2/z/*.{t2_label.TAG}.pkl")); N = [n for n in N if n not in T]; D = {}
     # Straight to one flat file plus an index, clip by clip, so memory use stays small. python t2_build.py OUT [OLD.pkl]
     I = {}; R = []; r = np.random.default_rng(1); at = 0; f = open(sys.argv[1]+".bin", "wb")
     def put(n, o):
