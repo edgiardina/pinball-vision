@@ -177,7 +177,7 @@ void Engine::feedWide(const uint8_t *px, int stride, double t) {
 	msWide += (nowMs() - t0 - msWide) * .1;
 }
 
-static std::vector<Arm> group(std::vector<Hit> A) {
+static std::vector<Arm> group(std::vector<Hit> A, double sure = .5) {
 	std::sort(A.begin(), A.end(), [](const Hit &a, const Hit &b) { return a.s > b.s; });
 	std::vector<char> used(A.size()); std::vector<Arm> out;
 	struct Ex { double tight; int few; double swing; }; std::vector<Ex> ex;
@@ -202,7 +202,7 @@ static std::vector<Arm> group(std::vector<Hit> A) {
 	}
 	int top = 1; for (auto &r : out) top = std::max(top, r.n);
 	std::vector<Arm> k;
-	for (auto &r : out) if ((r.moves || (r.score > .5 && r.n > .5 * top)) && r.n > .15 * top && r.n >= 15 && r.score > .15) k.push_back(r);
+	for (auto &r : out) if ((r.moves || (r.score > sure && r.n > .5 * top)) && r.n > .15 * top && r.n >= 15 && r.score > .15) k.push_back(r);
 	// The same flipper can show up twice if the camera got nudged. Keep the one seen more often.
 	std::sort(k.begin(), k.end(), [](const Arm &a, const Arm &b) { return a.n > b.n; }); std::vector<Arm> u;
 	for (auto &r : k) { bool dup = false; for (auto &q : u) dup |= dist(r.p, q.p) < .45 * std::max(r.L, q.L) && std::cos(r.rest - q.rest) > .5; if (!dup) u.push_back(r); }
@@ -216,6 +216,17 @@ static bool facing(const std::vector<Arm> &A, Arm &l, Arm &r) {
 	return ok;
 }
 
+// Before anyone has flipped, one flipper can be clear and the other just short of that. Take both if they mirror each other.
+static std::vector<Arm> stillPair(const std::vector<Hit> &h) {
+	auto A = group(h, .33); Arm l, r; if (!facing(A, l, r)) return {};
+	double L = std::max(l.L, r.L), S = std::min(l.L, r.L), gap = r.p.x - l.p.x;
+	bool ok = std::max(l.score, r.score) > .5 && S > .75 * L && std::abs(l.p.y - r.p.y) < .3 * L && gap > 2 * L && gap < 5 * L
+		&& std::abs(wrap(l.rest - (3.14159265 - r.rest))) < .3 && l.low.y > l.p.y && r.low.y > r.p.y;
+	if (!ok) return {};
+	A.erase(std::remove_if(A.begin(), A.end(), [&](const Arm &a) { return !a.moves && a.score <= .5 && dist(a.p, l.p) > 1 && dist(a.p, r.p) > 1; }), A.end());
+	return A;
+}
+
 void Engine::regroup(double t) {
 	auto seenNear = [&](V2 p, double since) { std::set<int> f; for (auto &h : hits) if (h.t > since && dist(h.p, p) < 18 && h.s > .2) f.insert(h.f); return (int)f.size(); };
 	if (have && std::min(seenNear(left.p, t - 2.1), seenNear(right.p, t - 2.1)) >= 4) flippersAt = lastSeen = t;
@@ -223,7 +234,7 @@ void Engine::regroup(double t) {
 	bool moved = have && t - lastSeen > 6;
 	if (moved) { use.clear(); for (auto &h : hits) if (h.t > lastSeen + 1) use.push_back(h); }   // camera or game changed: only trust what came after
 	auto A = group(use); Arm l, r;
-	if (!facing(A, l, r)) return;
+	if (!facing(A, l, r)) { if (have && !moved) return; A = stillPair(use); if (!facing(A, l, r)) return; }
 	double L = std::max(l.L, r.L);
 	// A second camera can show the same flippers next to the playfield. Nothing on the playfield is this far outside the main pair.
 	A.erase(std::remove_if(A.begin(), A.end(), [&](const Arm &a) { return a.p.x < l.p.x - 3 * L || a.p.x > r.p.x + 3 * L; }), A.end());
@@ -309,7 +320,7 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 	std::vector<Pt> weak;
 	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .15f) (o[i] > .3f ? d : weak).push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
 	readFlippers(grays.back().g, t);
-	link(d, f); extend(weak, f); cropN++; if (!live.empty() && live[0]->q.size() > 5) ballSeen = t;
+	link(d, f); extend(weak, f); cropN++; if (inPlay(f)) ballSeen = t; if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
 	if (cropN % 6 == 0) judge(f, false);
 	msCrop += (nowMs() - t0 - msCrop) * .05;
 }
@@ -345,6 +356,21 @@ static bool solid(const Track &t, double L) {
 	if (t.q.size() < 5) return false; double a = 1e9, b = -1e9, c = 1e9, d = -1e9;
 	for (auto &q : t.q) { a = std::min(a, q.x); b = std::max(b, q.x); c = std::min(c, q.y); d = std::max(d, q.y); }
 	return std::hypot(b - a, d - c) > .8 * L;
+}
+
+// Is there a ball in view right now? Lamps and reflections get hits too, but they never move. A ball held on a flipper doesn't
+// either, so a still track counts if a moving one ended there in the 2 seconds before.
+bool Engine::inPlay(double f) {
+	double L = std::max(left.L, right.L); bool any = false;
+	for (auto &t : live) {
+		auto &q = t->q; if (q.size() < 6) continue;
+		if (!t->ball) t->ball = solid(*t, L);
+		if (!t->ball && f - q[0].f >= 12 && f - q[0].f < 30) for (auto &o : tracks) {          // 12 frames in, a ball that only rolled past has moved on
+			const Pt &e = o->q.back(); if (o->ball && o != t && e.f <= q[0].f + 10 && e.f >= q[0].f - 120 && std::hypot(e.x - q[0].x, e.y - q[0].y) < .5 * L) { t->ball = true; break; }
+		}
+		any |= t->ball;
+	}
+	return any;
 }
 
 // The lower flippers as a left-to-right barrier. Another flipper joins in if its tip is next to the outermost pivot so far.
@@ -432,7 +458,8 @@ void Engine::newBall(double since) {
 void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 	if (!reader) { reader = std::make_unique<TextReader>(dir, gpu); board = std::make_unique<Board>(); cards = std::make_unique<Cards>(); }
 	auto x = reader->read(px, stride); msText = reader->ms; std::lock_guard<std::recursive_mutex> g(smx);
-	board->onPoints = [&](long long p, double) { std::lock_guard<std::mutex> l(mx); st.score = board->score; if (playing(t)) st.each([&](Tally &a) { a.points += p; }); };
+	board->onPoints = [&](long long p, double) { std::lock_guard<std::mutex> l(mx); st.score = board->score; if (t - ballMaybe >= 5) return;
+		ballSeen = std::max((double)ballSeen, t); st.each([&](Tally &a) { a.points += p; }); };      // the score went up, so there's a ball in play even if we can't see it
 	board->onEvent = [&](const std::string &w, double at) {
 		if (w == "saved") { std::lock_guard<std::mutex> l(mx); saves.push_back(at); if (saves.size() > 20) saves.pop_front(); return; }
 		if (w == "bonus") { screenKnown = true; board->ball = 0; bonusAt = at; endAt = at; newBall(at); std::lock_guard<std::mutex> l(mx); auto i = ballOf.find(st.player); if (i != ballOf.end() && i->second < 5) st.ball = ++i->second; }

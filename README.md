@@ -54,6 +54,7 @@ Versions 0.1.0 and 0.1.1 do not have this button. To update them, use the instal
 Pinball Vision is a filter. You add it to a video source or to a scene, not to the **Sources** list.
 
 - If one video shows the playfield and the score, follow the steps in [One video](#one-video).
+- Add the filter only one time. If more than one filter gets video, the settings show a warning, and the overlay shows the stats from only one of them.
 - If the playfield and the score are on different cameras, follow the steps in [More than one camera](#more-than-one-camera).
 
 ### One video
@@ -140,6 +141,30 @@ Use the check boxes below **Show on the stats overlay** to select the parts of t
 - **All players**: the score and the drains of each player. This part shows after two players have a turn.
 
 If the overlay needs more space, the plugin increases the height of the **Pinball stats** source.
+
+### Change the colors, the font and the words
+
+![The Appearance settings](docs/appearance.png)
+
+Open the filter settings and go to **Appearance**. The stats overlay, the heatmap and the replay use the same settings.
+
+- Set the accent color, the background color and the text color.
+- Set how much of the game shows through the stats background.
+- Select a font that is installed on your computer.
+- Type your own words for the drain types and for the title of the replay. If a field is empty, the plugin uses the standard words.
+
+The **Defaults** button sets all the filter settings back to the standard values, not only the appearance.
+
+### Make your own stats overlay
+
+If you know HTML and CSS, you can change the full layout of the stats overlay:
+
+1. In **Appearance**, click **Save a copy of the stats overlay to customize**.
+2. Select a folder and a name. Keep "overlay.html" at the end of the name, so that the plugin can increase the height when necessary.
+3. Open the copy in a text editor and change it. The comments in the file tell you where to start.
+4. In OBS, open the properties of **Pinball stats**. Click **Refresh cache of current page**.
+
+The plugin puts your copy in the scene for you. An update of the plugin does not change your copy.
 
 ### Show who is up
 

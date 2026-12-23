@@ -56,6 +56,8 @@ window.addEventListener('pinballStats', e => console.log(e.detail.flips_left));
 
 `data/overlay.html` is an example.
 
+The event also contains `look`, with the Appearance settings that the user changed: `accent`, `background`, `text`, `opacity`, `font`, `left`, `center`, `right` and `replay_title`. A setting that has the standard value is not in `look`.
+
 After a drain, each browser source also receives a `pinballHeatmap` event. It contains the picture, the heat grid, the player, the ball number and the type of the drain. The ball number is 0 if the plugin does not know it. `data/heatmap.html` is an example.
 
 ## Limits

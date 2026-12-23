@@ -18,11 +18,12 @@ static double action(const Replay &r) { double m = slowFrom(r); return (m - r.fr
 static double length(const Replay &r) { return WIPE + action(r) + OUTRO + WIPE; }
 static std::shared_ptr<Replay> playing(double &t) { std::lock_guard<std::mutex> l(now_); if (!cur) return nullptr; if (!began) began = obs_get_video_frame_time(); t = (obs_get_video_frame_time() - began) / 1e9; if (t < 0) t = 0; if (t > length(*cur)) cur.reset(); return cur; }
 void playReplay(std::shared_ptr<Replay> r) { std::lock_guard<std::mutex> l(now_); cur = std::move(r); began = cur ? obs_get_video_frame_time() : 0; }
+static Look nextLook; void setReplayLook(const Look &l) { std::lock_guard<std::mutex> g(now_); nextLook = l; }
 bool replayPlaying() { double t; return !!playing(t); }
 
 struct Source {
 	std::thread th; std::mutex mx; std::condition_variable cv; bool stop = false; std::shared_ptr<Replay> r; int want = 0; std::map<int, std::vector<uint8_t>> ready;   // pictures unpacked a little ahead
-	gs_texture_t *tex = nullptr; int tw = 0, th_ = 0, shown = -1; gs_texrender_t *pane = nullptr, *all = nullptr; obs_source_t *text[4] = {}; std::shared_ptr<Replay> texts;
+	gs_texture_t *tex = nullptr; int tw = 0, th_ = 0, shown = -1; gs_texrender_t *pane = nullptr, *all = nullptr; obs_source_t *text[4] = {}; std::shared_ptr<Replay> texts; Look look;      // the look stays the same during a replay
 };
 static void unpacker(Source *s) {
 	SetThreadDescription(GetCurrentThread(), L"pinball-vision replay"); Jpeg c; std::unique_lock<std::mutex> l(s->mx);
@@ -32,14 +33,15 @@ static void unpacker(Source *s) {
 		auto r = s->r; l.unlock(); std::vector<uint8_t> b; if (!c.unpack(r->frames[i].jpg, r->w, r->h, b)) b.clear(); l.lock(); if (s->r == r) s->ready[i] = std::move(b);
 	}
 }
-static void setText(obs_source_t *&t, const std::string &s, int size, uint32_t color) {
-	obs_data_t *d = obs_data_create(), *f = obs_data_create(); obs_data_set_string(f, "face", "Bahnschrift"); obs_data_set_int(f, "size", size); obs_data_set_string(f, "style", "Regular"); obs_data_set_int(f, "flags", OBS_FONT_BOLD);
+static void setText(obs_source_t *&t, const std::string &s, int size, uint32_t color, const std::string &font) {
+	obs_data_t *d = obs_data_create(), *f = obs_data_create(); obs_data_set_string(f, "face", font.empty() ? "Bahnschrift" : font.c_str()); obs_data_set_int(f, "size", size); obs_data_set_string(f, "style", "Regular"); obs_data_set_int(f, "flags", OBS_FONT_BOLD);
 	obs_data_set_obj(d, "font", f); obs_data_set_string(d, "text", s.c_str()); obs_data_set_int(d, "color", color); if (t) obs_source_update(t, d); else t = obs_source_create_private(obs_get_latest_input_type_id("text_gdiplus"), "pinball replay text", d); obs_data_release(f); obs_data_release(d);
 }
 static void rect(float x, float y, float w, float h, uint32_t rgba) {
 	gs_effect_t *e = obs_get_base_effect(OBS_EFFECT_SOLID); vec4 c; vec4_from_rgba(&c, rgba); gs_effect_set_vec4(gs_effect_get_param_by_name(e, "color"), &c);
 	gs_matrix_push(); gs_matrix_translate3f(x, y, 0); while (gs_effect_loop(e, "Solid")) gs_draw_sprite(nullptr, 0, (uint32_t)w, (uint32_t)h); gs_matrix_pop();
 }
+static uint32_t mix(uint32_t a, uint32_t b, double k) { uint32_t o = 0xff000000; for (int i = 0; i < 24; i += 8) o |= (uint32_t)std::lround((a >> i & 255) * k + (b >> i & 255) * (1 - k)) << i; return o; }
 static uint32_t rgba(double r, double g, double b, double a) { auto q = [](double v) { return (uint32_t)std::lround(std::clamp(v, 0., 1.) * 255); }; return q(a) << 24 | q(b) << 16 | q(g) << 8 | q(r); }
 // A line with soft edges. col gives the color at each point, the edges fade to nothing
 struct Bead { V2 p; double half; double r, g, b, a; };
@@ -63,18 +65,21 @@ static void drawPane(Source *s, const Replay &r, double t, double zoom, bool who
 	}
 	gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA); rect(0, 0, PW, PH, 0x2e000000);
 	double e = std::min(t, r.end), b = whole ? r.start : std::max(r.start, e - .55); std::vector<Bead> glow, core;
-	V2 was{-1e9, 0};
-	for (double u = b; u < e; u += 1 / 240.) { double v = whole ? .85 : (u - b) / std::max(.01, e - b), o = v * (r.seen(u) ? 1 : .35); V2 q = r.ball(u); q = {(q.x - x) * k, (q.y - y) * k}; if (std::hypot(q.x - was.x, q.y - was.y) < 5) continue; was = q; double z = r.L / 52 * k; glow.push_back({q, (9 + 15 * v) * z, 1, .35, .08, .85 * o}); core.push_back({q, (1.5 + 3.5 * v) * z, 1, .9, .65, o}); }
+	V2 was{-1e9, 0}; double gr = 1, gg = .35, gb = .08; if (uint32_t c = s->look.accent; c != Look().accent) { gr = (c & 255) / 255.; gg = (c >> 8 & 255) / 255.; gb = (c >> 16 & 255) / 255.; }
+	for (double u = b; u < e; u += 1 / 240.) { double v = whole ? .85 : (u - b) / std::max(.01, e - b), o = v * (r.seen(u) ? 1 : .35); V2 q = r.ball(u); q = {(q.x - x) * k, (q.y - y) * k}; if (std::hypot(q.x - was.x, q.y - was.y) < 5) continue; was = q; double z = r.L / 52 * k; glow.push_back({q, (9 + 15 * v) * z, gr, gg, gb, .85 * o}); core.push_back({q, (1.5 + 3.5 * v) * z, 1, .9, .65, o}); }
 	gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_ONE); ribbon(glow); gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA); ribbon(core);
 	if (!whole && t >= r.start && t <= r.end + .05 && r.seen(t)) { V2 q = r.ball(t); std::vector<Bead> ring; for (int i = 0; i <= 48; i++) { double a = i * 6.2831853 / 48, rad = .36 * r.L * k; ring.push_back({{(q.x - x) * k + rad * std::cos(a), (q.y - y) * k + rad * std::sin(a)}, 3.2, 1, 1, 1, 1}); } ribbon(ring); }
-	if (!whole) { rect(22, 22, 108, 44, 0xff2b47e8); if (s->text[3]) { gs_matrix_push(); gs_matrix_translate3f(22 + (108 - (float)obs_source_get_width(s->text[3])) / 2, 22 + (44 - (float)obs_source_get_height(s->text[3])) / 2, 0); obs_source_video_render(s->text[3]); gs_matrix_pop(); } }
+	if (!whole) { rect(22, 22, 108, 44, s->look.accent); if (s->text[3]) { gs_matrix_push(); gs_matrix_translate3f(22 + (108 - (float)obs_source_get_width(s->text[3])) / 2, 22 + (44 - (float)obs_source_get_height(s->text[3])) / 2, 0); obs_source_video_render(s->text[3]); gs_matrix_pop(); } }
 }
 static void renderReplay(void *d, gs_effect_t *) {
 	auto s = (Source *)d; double t = 0; auto r = playing(t);
 	if (!r) { std::map<int, std::vector<uint8_t>> old; std::lock_guard<std::mutex> l(s->mx); s->r.reset(); s->ready.swap(old); return; }
 	double a = std::clamp(t - WIPE, 0., action(*r)), m = slowFrom(*r), first = (m - r->from) / SLOW, at = a < first ? r->from + a * SLOW : m + (a - first) * SLOWER, out = t - WIPE - action(*r); bool whole = out > 0;
 	auto &f = r->frames; int i = (int)(std::upper_bound(f.begin(), f.end(), at + .002, [](double v, const Still &q) { return v < q.t; }) - f.begin()) - 1; i = std::clamp(i, 0, (int)f.size() - 1);
-	if (s->texts != r) { s->texts = r; s->shown = -1; setText(s->text[0], r->title, 88, 0xffe6f1f5); setText(s->text[1], r->line1, 42, 0xffb5ada9); setText(s->text[2], r->line2, 42, 0xffe6f1f5); setText(s->text[3], "SLOW", 27, 0xffffffff); }
+	if (s->texts != r) { s->texts = r; s->shown = -1; 
+		{ std::lock_guard<std::mutex> l(now_); s->look = nextLook; } auto &k = s->look; Look std_; uint32_t dim = k.text == std_.text && k.back == std_.back ? 0xffb5ada9 : mix(k.text, k.back, .68);
+		bool light = (k.accent & 255) * .3 + (k.accent >> 8 & 255) * .59 + (k.accent >> 16 & 255) * .11 > 165;      // white on yellow is hard to read
+		setText(s->text[0], k.title.empty() ? r->title : k.title, 88, k.text, k.font); setText(s->text[1], r->line1, 42, dim, k.font); setText(s->text[2], r->line2, 42, k.text, k.font); setText(s->text[3], "SLOW", 27, light ? 0xff1c1714 : 0xffffffff, k.font); }
 	std::vector<uint8_t> px; int got = -1;
 	{ std::lock_guard<std::mutex> l(s->mx); if (s->r != r) { s->r = r; s->ready.clear(); } s->want = i; auto q = s->ready.upper_bound(i); if (q != s->ready.begin()) { --q; if (q->first != s->shown) { got = q->first; px = q->second; } s->ready.erase(s->ready.begin(), q); } } s->cv.notify_one();
 	if (got >= 0 && px.size() == (size_t)r->w * r->h * 4) { if (!s->tex || s->tw != r->w || s->th_ != r->h) { gs_texture_destroy(s->tex); s->tex = gs_texture_create(r->w, r->h, GS_BGRA, 1, nullptr, GS_DYNAMIC); s->tw = r->w; s->th_ = r->h; } if (s->tex) gs_texture_set_image(s->tex, px.data(), r->w * 4, false); s->shown = got; }
@@ -83,17 +88,17 @@ static void renderReplay(void *d, gs_effect_t *) {
 	bool srgb = gs_set_linear_srgb(false); vec4 none; vec4_zero(&none); gs_blend_state_push();
 	gs_texrender_reset(s->pane); if (gs_texrender_begin(s->pane, PW, PH)) { gs_clear(GS_CLEAR_COLOR, &none, 0, 0); gs_ortho(0, PW, 0, PH, -100, 100); drawPane(s, *r, whole ? r->stop : at, whole ? 1 - ease(out / .75) : ease((at - r->from) / .7), whole); gs_texrender_end(s->pane); }
 	gs_texrender_reset(s->all); if (gs_texrender_begin(s->all, W, H)) {
-		gs_clear(GS_CLEAR_COLOR, &none, 0, 0); gs_ortho(0, W, 0, H, -100, 100); gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO); rect(0, 0, W, H, 0xff1c1714); rect(190, 372, 605, 7, 0xff2b47e8);
+		gs_clear(GS_CLEAR_COLOR, &none, 0, 0); gs_ortho(0, W, 0, H, -100, 100); gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO); rect(0, 0, W, H, s->look.back); rect(190, 372, 605, 7, s->look.accent);
 		gs_effect_t *e = obs_get_base_effect(OBS_EFFECT_OPAQUE); gs_texture_t *p = gs_texrender_get_texture(s->pane); gs_effect_set_texture(gs_effect_get_param_by_name(e, "image"), p); gs_matrix_push(); gs_matrix_translate3f(PX, PY, 0); while (gs_effect_loop(e, "Draw")) gs_draw_sprite(p, 0, PW, PH); gs_matrix_pop();
 		gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA); const float ty[3] = {400, 545, r->line1.empty() ? 545.f : 600.f};
-		for (int n = 0; n < 3; n++) if (s->text[n]) { gs_matrix_push(); gs_matrix_translate3f(184, ty[n], 0); obs_source_video_render(s->text[n]); gs_matrix_pop(); }
+		for (int n = 0; n < 3; n++) if (s->text[n]) { gs_matrix_push(); gs_matrix_translate3f(184, ty[n], 0); if (uint32_t w = obs_source_get_width(s->text[n]); w > 650) gs_matrix_scale3f(650.f / w, 650.f / w, 1); obs_source_video_render(s->text[n]); gs_matrix_pop(); }
 		gs_texrender_end(s->all);
 	}
 	gs_blend_state_pop();
 	// Comes in and goes away behind an orange bar
 	double z = length(*r) - t, in = ease(t / WIPE), off = z < WIPE ? 1 - ease(z / WIPE) : 0; int x0 = (int)(off * W), x1 = (int)(in * W); gs_texture_t *p = gs_texrender_get_texture(s->all);
 	if (p && x1 > x0) { gs_effect_t *e = obs_get_base_effect(OBS_EFFECT_OPAQUE); gs_effect_set_texture(gs_effect_get_param_by_name(e, "image"), p); gs_matrix_push(); gs_matrix_translate3f((float)x0, 0, 0); while (gs_effect_loop(e, "Draw")) gs_draw_sprite_subregion(p, 0, x0, 0, x1 - x0, H); gs_matrix_pop(); }
-	if (in < 1 || off > 0) { int b = in < 1 ? x1 : x0; rect((float)std::max(0, b - 14), 0, 28, H, 0xff2b47e8); }
+	if (in < 1 || off > 0) { int b = in < 1 ? x1 : x0; rect((float)std::max(0, b - 14), 0, 28, H, s->look.accent); }
 	gs_set_linear_srgb(srgb);
 }
 void registerReplaySource() {

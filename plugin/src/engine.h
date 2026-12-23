@@ -21,7 +21,7 @@ struct Hit { double s; V2 p, tip; int f; double t; };
 struct Arm { V2 p, low, high; double L = 0, rest = 0, up = 0, score = 0; int n = 0; bool moves = false; };
 struct Pt { double f, x, y, s; int idx; };
 struct Spot { double t, x, y; bool low; };                                    // where the ball was, low = seen by the every-frame tracker at the flippers
-struct Track { std::vector<Pt> q; bool judged = false; };
+struct Track { std::vector<Pt> q; bool judged = false, ball = false; };     // ball = it moved like one, or is where one stopped
 struct Event { std::string type, side; double t = 0; int player = 0; };                          // type: "flip", "drain", "ready", "lost"
 
 struct Tally { int flipsL = 0, flipsR = 0, saves = 0; std::map<std::string, int> drains; long long points = 0; double play = 0; int drainTotal() const; void add(const Tally &o, int sign = 1); };
@@ -70,6 +70,7 @@ private:
 	void regroup(double t);
 	bool visible(double t) const;
 	void link(std::vector<Pt> &d, double f); void extend(const std::vector<Pt> &weak, double f);
+	bool inPlay(double f);
 	void judge(double f, bool end);
 	bool passes(const Track &t, std::string &side) const;
 	void chain(std::vector<Arm> &l, std::vector<Arm> &r) const;
@@ -102,7 +103,8 @@ private:
 	std::unique_ptr<Heat> heat; std::atomic<double> flippersAt{-1e9};        // last time both flippers were in view
 	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::unique_ptr<Cards> cards; std::map<int, Box> cardAt; int screens = 0; std::recursive_mutex smx;
 	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
-	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}; std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1, readyAt = -1; bool playerKnown = false;
+	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}, ballMaybe{-1e9};   // maybe = something ball-like, which can be a lamp
+	 std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1, readyAt = -1; bool playerKnown = false;
 	std::deque<double> recent[2];                                            // recent flip times, left and right
 };
 }
