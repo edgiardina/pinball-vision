@@ -10,6 +10,7 @@
 #include <deque>
 #include <thread>
 #include "engine.h"
+#include "playback.h"
 #include "update.h"
 #ifndef PV_VERSION
 #define PV_VERSION "0.0.0"
@@ -27,8 +28,8 @@ static std::wstring dataDir() {
 	return w.substr(0, w.find_last_of(L"/\\"));
 }
 
-struct Frame { std::vector<uint8_t> px; int stride = 0, gen = 0; bool wide = false, screen = false, field = false; double t = 0; };
-struct Shot { gs_stagesurf_t *s = nullptr; int w = 0, h = 0, gen = 0; bool wide = false, screen = false, field = false, full = false; double t = 0; };
+struct Frame { std::vector<uint8_t> px; int stride = 0, gen = 0, x = 0, y = 0; bool wide = false, screen = false, field = false; double t = 0; };
+struct Shot { gs_stagesurf_t *s = nullptr; int w = 0, h = 0, gen = 0, x = 0, y = 0; bool wide = false, screen = false, field = false, full = false; double t = 0; };
 
 struct Filter {
 	obs_source_t *self;
@@ -37,12 +38,18 @@ struct Filter {
 	bool fresh = false; double lastWide = -1, lastScreen = -1; uint64_t t0 = 0;
 	std::thread screenTh; std::mutex scMx; std::condition_variable scCv; Frame scFrame; bool scFull = false;   // reading text takes far longer than a frame, so it gets its own thread
 	std::thread fieldTh; std::mutex fdMx; std::condition_variable fdCv; std::deque<Frame> fdQ; double lastField = -1; pv::Box fieldBox;   // the heatmap has its own thread too, and only works if a page shows it
+	std::thread tapeTh; std::mutex tpMx; std::condition_variable tpCv; std::deque<Frame> tpQ; pv::Box wholeBox; pv::Tape tape; Ring tapeRing; gs_texrender_t *tapeTr = nullptr;   // the replay, same idea
+	std::unique_ptr<pv::Event> drained; std::atomic<bool> replayOn{false}, autoReplay{false}; std::atomic<int> after{0}; std::atomic<uint64_t> tapeDropped{0}; std::atomic<double> msTape{0};   // after: 0 nothing, 1 replay, 2 heatmap
 	std::atomic<int> show{2};
 	std::thread th; std::mutex mx; std::condition_variable cv; std::deque<Frame> q; bool stop = false;
 	std::atomic<bool> wantReset{false}, ok{false}, heatInView{false}, heatRefused{false};   // a heatmap inside the watched scene would hide the game from us
 	std::atomic<uint64_t> dropped{0}, seen{0};
 	std::mutex boxMx; pv::Box box; std::string status = "Loading the models...";
 };
+
+// What the hotkeys show: the last drain's replay and heatmap, and the filter they came from
+static std::mutex lastMx; static std::shared_ptr<pv::Replay> lastReplay; static std::string lastHeat; static obs_weak_source_t *lastFrom = nullptr;
+static void remember(Filter *f) { obs_weak_source_t *w = obs_source_get_weak_source(f->self); std::swap(w, lastFrom); obs_weak_source_release(w); }      // with lastMx locked
 
 // ---- Sending stats to overlays ----
 // True if whatever the filter is on also draws src
@@ -52,11 +59,12 @@ static bool sees(Filter *f, obs_source_t *src) {
 }
 // Returns true if one of the browser sources is a heatmap page we can use, going by its file name
 static bool publish(Filter *f, const std::string &json, const char *event = "pinballStats") {
-	struct Ctx { Filter *f; const std::string *json; const char *event; bool heat, inView; } c{f, &json, event, false, false};
+	struct Ctx { Filter *f; const std::string *json; const char *event; bool heat, inView, replay; } c{f, &json, event, false, false, false};
 	obs_enum_sources([](void *p, obs_source_t *src) {
 		auto c = (Ctx *)p; const char *id = obs_source_get_unversioned_id(src), *name = obs_source_get_name(src);
 		if (!id || !name) return true;
-		if (!strcmp(id, "browser_source")) {
+		if (!strcmp(id, "pinball_vision_replay")) { if (sees(c->f, src)) c->inView = true; else c->replay = true; }
+		else if (!strcmp(id, "browser_source")) {
 			obs_data_t *set = obs_source_get_settings(src); std::string page = obs_data_get_string(set, obs_data_get_bool(set, "is_local_file") ? "local_file" : "url"); obs_data_release(set);
 			bool heat = page.find("heatmap", page.find_last_of("/\\") + 1) != std::string::npos;      // not the folder, npos + 1 is 0
 			if (heat && sees(c->f, src)) { c->inView = true; return true; }
@@ -76,7 +84,42 @@ static bool publish(Filter *f, const std::string &json, const char *event = "pin
 		return true;
 	}, &c);
 	if (f->heatInView.exchange(c.inView) != c.inView) obs_source_update_properties(f->self);
-	return c.heat;
+	f->replayOn = c.replay; return c.heat;
+}
+
+// ---- The replay ----
+static void runTape(Filter *f, pv::Engine *e) {
+	SetThreadDescription(GetCurrentThread(), L"pinball-vision tape"); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); pv::Jpeg c;
+	for (;;) {
+		Frame fr; std::unique_ptr<pv::Event> d;
+		{ std::unique_lock<std::mutex> l(f->tpMx); f->tpCv.wait(l, [&] { return f->stop || !f->tpQ.empty() || f->drained; }); if (f->stop) return; d = std::move(f->drained); if (!f->tpQ.empty()) { fr = std::move(f->tpQ.front()); f->tpQ.pop_front(); } }
+		if (!f->replayOn) { f->tape.clear(); fr.px.clear(); }
+		if (!fr.px.empty()) {
+			uint64_t a = os_gettime_ns(); pv::Still s; s.t = fr.t; s.x = fr.x; s.y = fr.y; s.w = fr.stride / 4; s.h = (int)(fr.px.size() / fr.stride);
+			if (c.pack(fr.px.data(), fr.stride, s.w, s.h, s.jpg)) f->tape.add(std::move(s)); f->msTape = f->msTape + ((os_gettime_ns() - a) / 1e6 - f->msTape) * .02;
+		}
+		if (!d) continue;
+		std::string side = d->side == "unknown" ? "" : !d->side.compare(0, 7, "between") ? "Drained " + d->side : d->side + " drain"; if (!side.empty()) side[0] = (char)toupper(side[0]);
+		std::string why; auto r = f->replayOn ? pv::Replay::make(f->tape, e->path(d->t - 4, d->t + .1), d->t, e->flipperLength(), e->stats().score >= 0 ? "Player " + std::to_string(d->player) : "", side, why) : nullptr;
+		{ std::lock_guard<std::mutex> l(lastMx); lastReplay = r; remember(f); }      // null too, an older drain would be the wrong one
+		if (f->replayOn) blog(LOG_INFO, "[pinball-vision] %s%s", r ? "replay ready" : "no replay, ", why.c_str());
+		if (r && f->after == 1) { pv::playReplay(r); f->autoReplay = true; }
+	}
+}
+static void replayKey(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) {
+	if (!pressed) return; if (pv::replayPlaying()) { pv::playReplay(nullptr); return; }
+	std::shared_ptr<pv::Replay> r; obs_source_t *s; { std::lock_guard<std::mutex> l(lastMx); r = lastReplay; s = obs_weak_source_get_source(lastFrom); }
+	if (r && s) { publish((Filter *)obs_obj_get_data(s), "{\"hide\":true}", "pinballHeatmap"); pv::playReplay(r); } else blog(LOG_INFO, "[pinball-vision] there is no replay to play yet");
+	obs_source_release(s);
+}
+static void heatKey(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) {
+	if (!pressed) return; std::string j; obs_source_t *s; { std::lock_guard<std::mutex> l(lastMx); j = lastHeat; s = obs_weak_source_get_source(lastFrom); }
+	if (!j.empty() && s) { pv::playReplay(nullptr); publish((Filter *)obs_obj_get_data(s), "{\"manual\":true," + j.substr(1), "pinballHeatmap"); } else blog(LOG_INFO, "[pinball-vision] there is no heatmap to show yet");      // the page hides it if it's already up
+	obs_source_release(s);
+}
+static obs_hotkey_id keys[2]; static const char *keyNames[2] = {"pinball_vision.replay", "pinball_vision.heatmap"};
+static void saveKeys(obs_data_t *d, bool saving, void *) {
+	for (int i = 0; i < 2; i++) { obs_data_array_t *a = saving ? obs_hotkey_save(keys[i]) : obs_data_get_array(d, keyNames[i]); if (saving) obs_data_set_array(d, keyNames[i], a); else obs_hotkey_load(keys[i], a); obs_data_array_release(a); }
 }
 
 static void readScreen(Filter *f, pv::Engine *e) {
@@ -105,16 +148,18 @@ static void work(Filter *f) {
 	} catch (const std::exception &x) { err = x.what(); }
 	if (!e) { blog(LOG_ERROR, "[pinball-vision] %s", err.c_str()); std::lock_guard<std::mutex> l(f->boxMx); f->status = "Couldn't start: " + err; return; }
 	blog(LOG_INFO, "[pinball-vision] models loaded, running on the %s", e->device.c_str());
-	e->onEvent = [](const pv::Event &x) { if (x.type != "flip") blog(LOG_INFO, "[pinball-vision] %.2f %s %s", x.t, x.type.c_str(), x.side.c_str()); };
+	e->onEvent = [f](const pv::Event &x) { if (x.type == "drain") { std::lock_guard<std::mutex> l(lastMx); lastHeat.clear(); }
+		if (x.type == "drain" && f->replayOn) { { std::lock_guard<std::mutex> l(f->tpMx); f->drained = std::make_unique<pv::Event>(x); } f->tpCv.notify_one(); }
+		 if (x.type != "flip") blog(LOG_INFO, "[pinball-vision] %.2f %s %s", x.t, x.type.c_str(), x.side.c_str()); };
 	{ std::lock_guard<std::mutex> l(f->boxMx); f->status = "Looking for the flippers..."; }
 #ifdef PV_UPDATE_API      // test builds press the update buttons themselves
 	pv::updateCheck(f->self); for (int i = 0; i < 100 && pv::updateState().step == pv::UpdateStep::Checking; i++) Sleep(50);
 	Sleep(200); if (pv::updateState().step == pv::UpdateStep::Available) pv::updateDownload(f->self);
 #endif
-	e->onHeat = [f](const std::string &j) { publish(f, j, "pinballHeatmap"); };
-	f->screenTh = std::thread(readScreen, f, e.get()); f->fieldTh = std::thread(readField, f, e.get());
-	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); std::lock_guard<std::mutex> l2(f->fdMx); f->stop = true; } f->scCv.notify_all(); f->fdCv.notify_all(); f->screenTh.join(); f->fieldTh.join(); } } join{f};
-	f->ok = true; std::string last; double lastSend = -10, lastLog = 0;
+	e->onHeat = [f](const std::string &j) { { std::lock_guard<std::mutex> l(lastMx); lastHeat = j; remember(f); } if (f->after == 2) publish(f, j, "pinballHeatmap"); };
+	f->screenTh = std::thread(readScreen, f, e.get()); f->fieldTh = std::thread(readField, f, e.get()); f->tapeTh = std::thread(runTape, f, e.get());
+	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); std::lock_guard<std::mutex> l2(f->fdMx); std::lock_guard<std::mutex> l3(f->tpMx); f->stop = true; } f->scCv.notify_all(); f->tpCv.notify_all(); f->tapeTh.join(); f->fdCv.notify_all(); f->screenTh.join(); f->fieldTh.join(); } } join{f};
+	f->ok = true; std::string last; double lastSend = -10, lastLog = 0, play = 0, rose = 0, limit = 1e18; bool tail = false;
 	for (;;) {
 		Frame fr;
 		{ std::unique_lock<std::mutex> l(f->mx); f->cv.wait(l, [&] { return f->stop || !f->q.empty(); }); if (f->stop) break; fr = std::move(f->q.front()); f->q.pop_front(); }
@@ -122,9 +167,12 @@ static void work(Filter *f) {
 		try { if (fr.wide) e->feedWide(fr.px.data(), fr.stride, fr.t); else e->feedCrop(fr.px.data(), fr.stride, fr.t, fr.gen); }
 		catch (const std::exception &x) { blog(LOG_ERROR, "[pinball-vision] stopped: %s", x.what()); f->ok = false; std::lock_guard<std::mutex> l(f->boxMx); f->status = std::string("Stopped: ") + x.what(); return; }
 		auto s = e->stats(); auto j = s.json(f->show);
-		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); f->fieldBox = e->fieldBox(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
-		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) { e->heatOn = publish(f, j); last = j; lastSend = fr.t; }   // resend now and then for overlays that just loaded
-		if (fr.t - lastLog > 60) { lastLog = fr.t; blog(LOG_INFO, "[pinball-vision] ball %.1f ms, flippers %.1f ms, text %.0f ms, heatmap %.1f ms, frames %llu, dropped %llu, %s", e->msCrop, e->msWide, e->msText, e->msField(), (unsigned long long)f->seen, (unsigned long long)f->dropped, j.c_str()); }
+		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); f->fieldBox = e->fieldBox(); f->wholeBox = f->replayOn ? e->wholeBox() : pv::Box(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
+		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) { bool heat = publish(f, j); e->heatOn = heat || f->replayOn; last = j; lastSend = fr.t; }   // resend now and then for overlays that just loaded
+		// A replay that started by itself makes way for the next ball. Play time runs on for a few seconds after a drain, so it has to stop first, then go up again
+		if (f->autoReplay.exchange(false)) { limit = play + 2; tail = true; }
+		if (s.all.play > play) { tail = tail && fr.t - rose < 1.6; rose = fr.t; if (tail) limit = s.all.play + 2; } play = s.all.play; if (play >= limit) { limit = 1e18; pv::playReplay(nullptr); }
+		if (fr.t - lastLog > 30) { lastLog = fr.t; blog(LOG_INFO, "[pinball-vision] ball %.1f ms, flippers %.1f ms, text %.0f ms, heatmap %.1f ms, replay %.1f ms and %.0f MB, frames %llu, dropped %llu+%llu, OBS lagged %u of %u, %s", e->msCrop, e->msWide, e->msText, e->msField(), (double)f->msTape, f->tape.bytes() / 1048576., (unsigned long long)f->seen, (unsigned long long)f->dropped, (unsigned long long)f->tapeDropped, obs_get_lagged_frames(), obs_get_total_frames(), j.c_str()); }
 	}
 }
 
@@ -132,34 +180,37 @@ static void work(Filter *f) {
 static void collect(Filter *f, Shot &s) {
 	if (!s.full) return; s.full = false; uint8_t *p; uint32_t ls;
 	if (!gs_stagesurface_map(s.s, &p, &ls)) return;
-	Frame fr; fr.stride = s.w * 4; fr.wide = s.wide; fr.screen = s.screen; fr.field = s.field; fr.t = s.t; fr.gen = s.gen; fr.px.resize((size_t)fr.stride * s.h);
+	Frame fr; fr.stride = s.w * 4; fr.wide = s.wide; fr.screen = s.screen; fr.field = s.field; fr.t = s.t; fr.gen = s.gen; fr.x = s.x; fr.y = s.y; fr.px.resize((size_t)fr.stride * s.h);
 	for (int y = 0; y < s.h; y++) memcpy(&fr.px[(size_t)y * fr.stride], p + (size_t)y * ls, fr.stride);
 	gs_stagesurface_unmap(s.s); f->seen++;
 	if (fr.screen) { { std::lock_guard<std::mutex> l(f->scMx); f->scFrame = std::move(fr); f->scFull = true; } f->scCv.notify_one(); return; }
 	if (fr.field) { { std::lock_guard<std::mutex> l(f->fdMx); if (f->fdQ.size() < 6) f->fdQ.push_back(std::move(fr)); } f->fdCv.notify_one(); return; }
+	if (&s >= f->tapeRing.s && &s < f->tapeRing.s + 6) { { std::lock_guard<std::mutex> l(f->tpMx); if (f->tpQ.size() < 8) f->tpQ.push_back(std::move(fr)); else f->tapeDropped++; } f->tpCv.notify_one(); return; }
 	{ std::lock_guard<std::mutex> l(f->mx); if (f->q.size() < 12) f->q.push_back(std::move(fr)); else f->dropped++; }
 	f->cv.notify_one();
 }
 static void grab(Filter *f, Filter::Ring &r, obs_source_t *target, float k, double x, double y, double w, double h, int ow, int oh, bool isWide, int gen, double t, bool screen = false) {
 	Shot &s = r.s[r.next]; r.next = (r.next + 1) % 6; collect(f, s);
-	gs_texrender_reset(f->tr); if (!gs_texrender_begin(f->tr, ow, oh)) return;
+	gs_texrender_t *tr = &r == &f->tapeRing ? f->tapeTr : f->tr;                // its own, or both get remade at every change of size
+	gs_texrender_reset(tr); if (!gs_texrender_begin(tr, ow, oh)) return;
 	vec4 c; vec4_zero(&c); gs_clear(GS_CLEAR_COLOR, &c, 0, 0); gs_ortho((float)x / k, (float)(x + w) / k, (float)y / k, (float)(y + h) / k, -100, 100);
-	gs_blend_state_push(); gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO); obs_source_video_render(target); gs_blend_state_pop(); gs_texrender_end(f->tr);
+	gs_blend_state_push(); gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO); obs_source_video_render(target); gs_blend_state_pop(); gs_texrender_end(tr);
 	if (s.w != ow || s.h != oh) { gs_stagesurface_destroy(s.s); s.s = gs_stagesurface_create(ow, oh, GS_BGRA); s.w = ow; s.h = oh; }
 	if (!s.s) return;
-	gs_stage_texture(s.s, gs_texrender_get_texture(f->tr)); s.wide = isWide; s.screen = screen; s.field = &r == &f->fieldRing; s.gen = gen; s.t = t; s.full = true;
+	gs_stage_texture(s.s, gs_texrender_get_texture(tr)); s.x = (int)x; s.y = (int)y; s.wide = isWide; s.screen = screen; s.field = &r == &f->fieldRing; s.gen = gen; s.t = t; s.full = true;
 }
 static void render(void *d, gs_effect_t *) {
 	auto f = (Filter *)d; obs_source_t *target = obs_filter_get_target(f->self);
 	if (f->fresh && f->ok && target) {
 		f->fresh = false; uint32_t w = obs_source_get_base_width(target), h = obs_source_get_base_height(target);
 		if (w && h) {
-			float k = std::min(1920.f / w, 1080.f / h); double t = (obs_get_video_frame_time() - f->t0) / 1e9; pv::Box b, h; { std::lock_guard<std::mutex> l(f->boxMx); b = f->box; h = f->fieldBox; }
+			float k = std::min(1920.f / w, 1080.f / h); double t = (obs_get_video_frame_time() - f->t0) / 1e9; pv::Box b, h, a; { std::lock_guard<std::mutex> l(f->boxMx); b = f->box; h = f->fieldBox; a = f->wholeBox; }
 			bool srgb = gs_set_linear_srgb(false);
 			if (b.w) grab(f, f->main, target, k, b.x, b.y, b.w, b.h, b.outW, b.outH, false, b.gen, t);
 			if (t - f->lastWide >= .24) { f->lastWide = t; grab(f, f->main, target, k, 0, 0, 1920, 1080, 960, 540, true, 0, t); }
 			else if (t - f->lastScreen >= .48) { f->lastScreen = t; grab(f, f->main, target, k, 0, 0, 1920, 1080, 1920, 1080, false, 0, t, true); }
 			if (h.w && t - f->lastField >= 1.6 / 60) { f->lastField = t; grab(f, f->fieldRing, target, k, h.x, h.y, h.w, h.h, h.outW, h.outH, false, h.gen, t); }
+			if (a.w) grab(f, f->tapeRing, target, k, a.x, a.y, a.w, a.h, a.w, a.h, false, a.gen, t);
 			gs_set_linear_srgb(srgb);
 		}
 	}
@@ -176,19 +227,30 @@ static bool addPage(const char *page, const char *title, int w, int h) {
 	obs_source_release(cur); bfree(file); return false;
 }
 static bool addOverlay(obs_properties_t *, obs_property_t *, void *) { return addPage("overlay.html", "Pinball stats", 460, 500); }
-static bool addHeatmap(obs_properties_t *, obs_property_t *, void *d) {
-	auto f = (Filter *)d; obs_source_t *cur = obs_frontend_get_current_scene(); bool bad = cur && sees(f, cur); obs_source_release(cur);
+// Both cover the whole scene, so they can't be in the one this filter watches
+static bool refused(Filter *f) {
+	 obs_source_t *cur = obs_frontend_get_current_scene(); bool bad = cur && sees(f, cur); obs_source_release(cur);
 	if (f->heatRefused.exchange(bad) != bad) obs_source_update_properties(f->self);
-	return bad ? false : addPage("heatmap.html", "Pinball heatmap", 1920, 1080);
+	return bad;
+}
+static bool addHeatmap(obs_properties_t *, obs_property_t *, void *d) { return refused((Filter *)d) ? false : addPage("heatmap.html", "Pinball heatmap", 1920, 1080); }
+static bool addReplay(obs_properties_t *, obs_property_t *, void *d) {
+	if (refused((Filter *)d)) return false; obs_source_t *cur = obs_frontend_get_current_scene(); obs_scene_t *scene = obs_scene_from_source(cur);
+	if (scene) { obs_source_t *b = obs_source_create("pinball_vision_replay", "Pinball replay", nullptr, nullptr); if (b) { obs_scene_add(scene, b); obs_source_release(b); } }
+	obs_source_release(cur); return false;
 }
 static obs_properties_t *props(void *d) {
 	auto f = (Filter *)d; auto p = obs_properties_create(); std::string s; { std::lock_guard<std::mutex> l(f->boxMx); s = f->status; }
 	obs_properties_add_text(p, "status", s.c_str(), OBS_TEXT_INFO); obs_properties_add_button(p, "overlay", "Add the stats overlay to this scene", addOverlay);
 	obs_properties_add_button(p, "heatmap", "Add the ball heatmap to this scene", addHeatmap);
+	obs_properties_add_button(p, "replay", "Add the drain replay to this scene", addReplay);
 	if (f->heatRefused || f->heatInView) {
-		auto w = obs_properties_add_text(p, "heat_warning", "The heatmap can't be in the scene that this filter watches, because it would hide the game from the plugin. Make a new scene, add this scene to it as a source, switch to the new scene, and add the heatmap there.", OBS_TEXT_INFO);
+		auto w = obs_properties_add_text(p, "heat_warning", "The heatmap and the replay can't be in the scene that this filter watches, because they would hide the game from the plugin. Make a new scene, add this scene to it as a source, switch to the new scene, and add them there.", OBS_TEXT_INFO);
 		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
 	}
+	auto a = obs_properties_add_list(p, "after", "After a drain", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(a, "Wait for my hotkey", 0); obs_property_list_add_int(a, "Play the replay", 1); obs_property_list_add_int(a, "Show the heatmap", 2);
+	obs_properties_add_text(p, "keys", "Set the hotkeys in Settings > Hotkeys. Search for Pinball Vision.", OBS_TEXT_INFO);
 	auto l = obs_properties_add_list(p, "show", "Show stats for", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(l, "This ball", 0); obs_property_list_add_int(l, "This player", 1); obs_property_list_add_int(l, "This game", 2); obs_property_list_add_int(l, "Everything since the last reset", 3);
 	obs_properties_add_button(p, "reset", "Reset the stats", [](obs_properties_t *, obs_property_t *, void *d) { ((Filter *)d)->wantReset = true; return false; });
@@ -208,21 +270,24 @@ static obs_properties_t *props(void *d) {
 }
 
 static void *create(obs_data_t *set, obs_source_t *src) {
-	auto f = new Filter; f->self = src; f->show = (int)obs_data_get_int(set, "show"); f->t0 = obs_get_video_frame_time();
-	obs_enter_graphics(); f->tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE); obs_leave_graphics();
+	auto f = new Filter; f->self = src; f->show = (int)obs_data_get_int(set, "show"); f->after = (int)obs_data_get_int(set, "after"); f->t0 = obs_get_video_frame_time();
+	obs_enter_graphics(); f->tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE); f->tapeTr = gs_texrender_create(GS_BGRA, GS_ZS_NONE); obs_leave_graphics();
 	f->th = std::thread(work, f); return f;
 }
 static void destroy(void *d) {
 	auto f = (Filter *)d; { std::lock_guard<std::mutex> l(f->mx); f->stop = true; } f->cv.notify_all(); f->th.join();
-	obs_enter_graphics(); for (auto *r : {&f->main, &f->fieldRing}) for (auto &s : r->s) gs_stagesurface_destroy(s.s); gs_texrender_destroy(f->tr); obs_leave_graphics(); delete f;
+	obs_enter_graphics(); for (auto *r : {&f->main, &f->fieldRing, &f->tapeRing}) for (auto &s : r->s) gs_stagesurface_destroy(s.s); gs_texrender_destroy(f->tr); gs_texrender_destroy(f->tapeTr); obs_leave_graphics(); delete f;
 }
 bool obs_module_load(void) {
 	pv::updateCleanup();
 	static obs_source_info i = {};
 	i.id = "pinball_vision_filter"; i.type = OBS_SOURCE_TYPE_FILTER; i.output_flags = OBS_SOURCE_VIDEO;
 	i.get_name = [](void *) { return "Pinball Vision"; }; i.create = create; i.destroy = destroy; i.video_render = render; i.get_properties = props;
-	i.get_defaults = [](obs_data_t *d) { obs_data_set_default_int(d, "show", 2); }; i.update = [](void *d, obs_data_t *s) { ((Filter *)d)->show = (int)obs_data_get_int(s, "show"); };
+	i.get_defaults = [](obs_data_t *d) { obs_data_set_default_int(d, "show", 2); }; i.update = [](void *d, obs_data_t *s) { ((Filter *)d)->show = (int)obs_data_get_int(s, "show"); ((Filter *)d)->after = (int)obs_data_get_int(s, "after"); };
 	i.video_tick = [](void *d, float) { ((Filter *)d)->fresh = true; };
-	obs_register_source(&i); blog(LOG_INFO, "[pinball-vision] version %s loaded", PV_VERSION); return true;
+	obs_register_source(&i); pv::registerReplaySource();
+	keys[0] = obs_hotkey_register_frontend(keyNames[0], "Pinball Vision: play or stop the drain replay", replayKey, nullptr);
+	keys[1] = obs_hotkey_register_frontend(keyNames[1], "Pinball Vision: show or hide the ball heatmap", heatKey, nullptr);
+	obs_frontend_add_save_callback(saveKeys, nullptr); blog(LOG_INFO, "[pinball-vision] version %s loaded", PV_VERSION); return true;
 }
-void obs_module_unload(void) { pv::updateFinish(); }
+void obs_module_unload(void) { pv::playReplay(nullptr); { std::lock_guard<std::mutex> l(lastMx); lastReplay.reset(); obs_weak_source_release(lastFrom); lastFrom = nullptr; } pv::updateFinish(); }

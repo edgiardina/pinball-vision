@@ -20,8 +20,9 @@ struct Box { int x = 0, y = 0, w = 0, h = 0, outW = 0, outH = 0, gen = 0; };   /
 struct Hit { double s; V2 p, tip; int f; double t; };
 struct Arm { V2 p, low, high; double L = 0, rest = 0, up = 0, score = 0; int n = 0; bool moves = false; };
 struct Pt { double f, x, y, s; int idx; };
+struct Spot { double t, x, y; bool low; };                                    // where the ball was, low = seen by the every-frame tracker at the flippers
 struct Track { std::vector<Pt> q; bool judged = false; };
-struct Event { std::string type, side; double t = 0; };                          // type: "flip", "drain", "ready", "lost"
+struct Event { std::string type, side; double t = 0; int player = 0; };                          // type: "flip", "drain", "ready", "lost"
 
 struct Tally { int flipsL = 0, flipsR = 0, saves = 0; std::map<std::string, int> drains; long long points = 0; double play = 0; int drainTotal() const; void add(const Tally &o, int sign = 1); };
 struct Stats {
@@ -46,6 +47,9 @@ public:
 	void feedCrop(const uint8_t *bgra, int stride, double t, int gen);       // every frame, call before feedWide for the same frame
 	void feedWide(const uint8_t *bgra, int stride, double t);                // 960x540, about 4 times a second
 	void feedScreen(const uint8_t *bgra, int stride, double t);              // 1920x1080, about twice a second
+	std::vector<Spot> path(double from, double to) const;                    // only while heatOn
+	double flipperLength() const;
+	Box wholeBox() const;                                                    // the whole playfield, for the replay
 	Box fieldBox() const;                                                    // the playfield above box(), for the heatmap. w == 0 until known
 	void feedField(const uint8_t *bgra, int stride, double t, int gen);      // that region at 30 frames a second, only needed for the heatmap. Can have its own thread
 	void finish();                                                           // end of file: settle what's still pending
@@ -72,7 +76,7 @@ private:
 	void flip(int side, double t);
 	void newBall(double since);
 	bool playing(double t) const;
-	void emit(const std::string &type, const std::string &side, double t);
+	void emit(const std::string &type, const std::string &side, double t, int player = 0);
 
 	mutable std::mutex mx;
 	Box bx;

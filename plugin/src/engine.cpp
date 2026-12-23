@@ -135,13 +135,16 @@ Engine::Engine(const std::wstring &d, bool g) : dir(d), gpu(g) {
 }
 Engine::~Engine() = default;
 Box Engine::box() const { std::lock_guard<std::mutex> l(mx); return bx; }
+std::vector<Spot> Engine::path(double a, double b) const { return heat->path(a, b); }
+double Engine::flipperLength() const { std::lock_guard<std::mutex> l(mx); return std::max(left.L, right.L); }
+Box Engine::wholeBox() const { return heatOn ? heat->whole() : Box(); }
 Box Engine::fieldBox() const { return heatOn ? heat->box() : Box(); }
 void Engine::feedField(const uint8_t *px, int stride, double t, int gen) { heat->feed(px, stride, t, gen); }
 double Engine::msField() const { return heat->ms; }
 Stats Engine::stats() const { std::lock_guard<std::mutex> l(mx); return st; }
 std::vector<Arm> Engine::arms() const { std::lock_guard<std::mutex> l(mx); return cur; }
 void Engine::reset() { std::lock_guard<std::mutex> l(mx); Stats n; n.ready = st.ready; n.flippers = st.flippers; n.score = st.score; n.player = st.player; n.ball = st.ball; st = n; }
-void Engine::emit(const std::string &type, const std::string &side, double t) { if (onEvent) onEvent({type, side, t}); }
+void Engine::emit(const std::string &type, const std::string &side, double t, int player) { if (onEvent) onEvent({type, side, t, player}); }
 
 void Engine::feedWide(const uint8_t *px, int stride, double t) {
 	double t0 = nowMs(); size_t P = 544 * 960;
@@ -388,7 +391,7 @@ void Engine::judge(double f, bool end) {
 			if (saved) st.each([](Tally &a) { a.saves++; });
 			else { st.each([&](Tally &a) { a.drains[c.side]++; }); st.lastDrain = c.side; drainTimes.push_back(c.f / 60); if (drainTimes.size() > 50) drainTimes.pop_front(); }
 		}
-		emit(saved ? "saved" : "drain", c.side, c.f / 60);
+		emit(saved ? "saved" : "drain", c.side, c.f / 60, stats().player);
 		if (!saved) { int p, b; { std::lock_guard<std::mutex> l(mx); p = st.player; b = st.ball; } heat->drain(c.f / 60, c.side, p, b); ended = true; if (!screenKnown) { endAt = c.f / 60; newBall(c.f / 60); } }
 	}
 }
@@ -434,7 +437,7 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 	// A bonus screen with no drain just before it means we missed the drain. Count it, but don't guess which way it went.
 	if (bonusAt > 0 && t - bonusAt > 8) {
 		bool seen = false; { std::lock_guard<std::mutex> l(mx); for (double q : drainTimes) seen |= q > bonusAt - 14 && q < bonusAt + 3; seen |= readyAt < 0 || bonusAt < readyAt + 15; if (!seen) { auto me = st.ballT; st.each([](Tally &a) { a.drains["unknown"]++; }); st.ballT = me; st.lastDrain = "unknown"; } }
-		if (!seen) { auto s = stats(); heat->drain(bonusAt, "unknown", s.player, s.ball); emit("drain", "unknown", bonusAt); } bonusAt = -1;
+		if (!seen) { auto s = stats(); heat->drain(bonusAt, "unknown", s.player, s.ball); emit("drain", "unknown", bonusAt, s.player); } bonusAt = -1;
 	}
 	if (!heatOn) return;
 	if (t - flippersAt < 2) heat->screen(px, stride, t);

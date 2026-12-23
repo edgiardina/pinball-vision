@@ -69,6 +69,8 @@ void Heat::findPanel() {
 	bx = q;
 }
 
+std::vector<Spot> Heat::path(double a, double b) const { std::lock_guard<std::mutex> g(mx); std::vector<Spot> o; for (auto &s : spots) if (s.t >= a && s.t <= b) o.push_back(s); return o; }
+Box Heat::whole() const { std::lock_guard<std::mutex> g(mx); Box b; b.x = panel.x; b.y = panel.y; b.w = b.outW = panel.w; b.h = b.outH = panel.h; b.gen = bx.gen; return b; }
 void Heat::screen(const uint8_t *px, int stride, double t) {
 	std::lock_guard<std::mutex> g(mx); if (L <= 0) return;
 	if (!sure && sums < 60) {
@@ -110,6 +112,7 @@ void Heat::add(const Track &k, double step) {
 	std::lock_guard<std::mutex> g(mx); auto &q = k.q; if (q.empty() || L <= 0) return; bool up = step > 1;
 	double a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (auto &z : q) { a = std::min(a, z.x); b = std::max(b, z.x); c = std::min(c, z.y); d = std::max(d, z.y); }
 	if (q.size() < (up ? 3u : 5u) || std::hypot(b - a, d - c) <= .8 * L) { for (auto &z : q) idle[((int)z.y / 16) * 1000 + (int)z.x / 16] += step / 60; return; }
+	for (auto &z : q) spots.push_back({z.f / 60, z.x, z.y, !up}); while (!spots.empty() && spots.front().t < q.back().f / 60 - 20) spots.pop_front();
 	double still = 0; size_t i0 = 0, i1 = 0;
 	for (size_t i = 0; i < q.size(); i++) {
 		while (q[i].f - q[i0].f > 15) i0++; while (i1 + 1 < q.size() && q[i1 + 1].f - q[i].f <= 15) i1++;
