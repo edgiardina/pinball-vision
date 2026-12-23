@@ -7,6 +7,7 @@ Pinball Vision is an OBS plugin for pinball streams. It looks at your video and 
 - Left flips, right flips, and flips for the current ball
 - Number and percentage of left outlane, center and right outlane drains
 - Number of saved balls
+- A heatmap of the ball after each drain
 
 It finds the flippers and the score without setup for each game. It does not use an account or an API key. All the work occurs on your computer. The plugin uses the internet only when you click **Check for updates**.
 
@@ -57,6 +58,25 @@ Versions 0.1.0 and 0.1.1 do not have this button. To update them, use the instal
 
 If the playfield and the game display are different cameras, put both cameras in one scene. Then add the filter to that scene.
 
+### Show a heatmap after each drain
+
+![A heatmap of one ball on Sinbad](docs/heatmap-sinbad.jpg)
+
+![A heatmap of one ball on Dolly Parton](docs/heatmap-dolly.jpg)
+
+Open the filter settings and click **Add the ball heatmap to this scene**. You do this one time only.
+
+Approximately 5 seconds after a drain, the heatmap covers the scene. It shows where the ball spent its time. After 6 seconds, or when the next ball is in play, it goes away.
+
+The heatmap cannot be in the scene that the filter watches, because it hides the game from the plugin. If your filter is on a scene, do these steps:
+
+1. Make a new scene.
+2. Add the first scene to the new scene as a source.
+3. Switch to the new scene.
+4. Click **Add the ball heatmap to this scene**.
+
+The heatmap uses more of your graphics card. If you do not add it, the plugin does not do this work.
+
 ### Try it without a game
 
 Add a **Media Source** and select a recording of a pinball game. Add the filter to that source.
@@ -77,6 +97,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 
 ## Limits
 
+- The heatmap does not show each movement. The plugin can miss a very fast ball, or a ball below a ramp or a toy.
 - The plugin cannot read the score on some games. The overlay then hides the score.
 - The plugin can show a bonus value as the score for a short time.
 - The ball number does not show if the plugin cannot read it and did not see the start of the game.
