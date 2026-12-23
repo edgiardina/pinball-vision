@@ -67,7 +67,7 @@ void updateCheck(void *source) {
 		obs_data_array_t *a = obs_data_get_array(d, "assets"); for (size_t i = 0; i < obs_data_array_count(a); i++) { obs_data_t *x = obs_data_array_item(a, i); if (!strcmp(obs_data_get_string(x, "name"), "pinball-vision-setup.exe")) { u = obs_data_get_string(x, "browser_download_url"); h = obs_data_get_string(x, "digest"); } obs_data_release(x); }
 		obs_data_array_release(a); obs_data_release(d);
 		if (!newer(v, PV_VERSION)) { blog(LOG_INFO, "[pinball-vision] update: %s is the newest version", PV_VERSION); return set(w, [](UpdateState &s) { s.step = UpdateStep::Newest; }); }
-		if (u.rfind(PV_UPDATE_FILES, 0) || h.rfind("sha256:", 0) || h.size() != 71) return fail(w, "The new version can't be installed from here. Download it from the website.");
+		if (u.rfind(PV_UPDATE_FILES, 0) || h.rfind("sha256:", 0) || h.size() != 71) return fail(w, "The new version can't be installed from here.");
 		blog(LOG_INFO, "[pinball-vision] update: version %s is available", v.c_str());
 		set(w, [&](UpdateState &s) { url = u; sha = h.substr(7); s.version = v; s.step = UpdateStep::Available; });
 	});

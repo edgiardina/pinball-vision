@@ -166,7 +166,7 @@ static obs_properties_t *props(void *d) {
 		obs_properties_add_button(p, "update", ("Update to " + u.version + " when OBS closes").c_str(), [](obs_properties_t *, obs_property_t *, void *d) { pv::updateDownload(((Filter *)d)->self); obs_source_update_properties(((Filter *)d)->self); return false; }); break;
 	case pv::UpdateStep::Downloading: say("Downloading version " + u.version + ", " + std::to_string(u.percent) + "%"); break;
 	case pv::UpdateStep::Ready: say("Version " + u.version + " will install when you close OBS."); break;
-	case pv::UpdateStep::Failed: say(u.error); check(); break;
+	case pv::UpdateStep::Failed: say(u.error + " You can download the newest version from <a href=\"https://github.com/edgiardina/pinball-vision/releases/latest\">github.com/edgiardina/pinball-vision</a>."); check(); break;
 	}
 	return p;
 }
