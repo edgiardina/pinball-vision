@@ -65,9 +65,9 @@ Pinball Vision is a filter. You add it to a video source or to a scene, not to t
 
    ![The + button below Effect Filters](docs/step2.png)
 
-3. The settings show on the right. Click **Add the stats overlay to this scene**. If you want the heatmap, click **Add the ball heatmap to this scene**.
+3. The settings show on the right. Click **Add the stats overlay to this scene**. The heatmap and the replay are optional. Click their buttons if you want them.
 
-   ![The two buttons in the plugin settings](docs/step3.png)
+   ![The three buttons in the plugin settings](docs/step3.png)
 
 4. Close the filter window. Move the overlay to a position that does not hide the flippers or the score.
 
@@ -84,11 +84,17 @@ The plugin sees all that the scene shows. Thus the filter must be on the scene, 
 1. Make a scene with the name "Cameras". Add the playfield camera and the score camera to it.
 2. Make a second scene with the name "Stream". Add the "Cameras" scene to it as a source.
 3. Stay in "Stream". In the **Sources** list, click "Cameras". Then click **Filters**.
-4. Do steps 2 to 4 of [One video](#one-video). OBS adds the overlay and the heatmap to "Stream".
+4. Do steps 2 to 4 of [One video](#one-video). OBS adds the overlay, the heatmap and the replay to "Stream".
 
-Use "Stream" for your stream. The heatmap cannot be in "Cameras", because it hides the game from the plugin.
+Use "Stream" for your stream. The heatmap and the replay cannot be in "Cameras", because they hide the game from the plugin.
 
 Make the playfield and the score as large as you can. The plugin cannot read a very small score.
+
+### Drain replay
+
+![A slow motion replay of a drain on Sinbad](docs/replay.gif)
+
+The replay shows the last seconds before a drain in slow motion. The picture follows the ball. At the end, it shows the full path of the ball.
 
 ### Heatmap
 
@@ -96,9 +102,26 @@ Make the playfield and the score as large as you can. The plugin cannot read a v
 
 ![A heatmap of one ball on Dolly Parton](docs/heatmap-dolly.jpg)
 
-Approximately 5 seconds after a drain, the heatmap covers the scene. It shows where the ball spent its time. After 6 seconds, or when the next ball is in play, it goes away.
+The heatmap shows where the ball spent its time. It goes away after 6 seconds.
 
-The heatmap uses more of your graphics card. If you do not add it, the plugin does not do this work.
+### Show the replay or the heatmap
+
+You decide when they show. Set a hotkey for each one:
+
+1. In OBS, open **Settings** and select **Hotkeys**.
+2. In **Filter**, type "Pinball Vision".
+3. Click the field for the replay or the heatmap. Then push the key that you want.
+4. Click **OK**.
+
+![The two Pinball Vision hotkeys in the OBS settings](docs/hotkeys.png)
+
+After a drain, wait approximately 5 seconds. Then push the key. Push it again to stop.
+
+If you want them to show without a hotkey, open the plugin settings. Set **After a drain** to **Play the replay** or **Show the heatmap**.
+
+Some drains do not have a replay, because the plugin did not see the ball for a sufficient time. Then the key does nothing.
+
+The replay keeps the last 10 seconds of the playfield in memory. This uses a maximum of 120 MB. The heatmap and the replay also use more of your graphics card. If you do not add them, the plugin does not do this work.
 
 ### Try it without a game
 
