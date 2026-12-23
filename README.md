@@ -10,7 +10,9 @@ Pinball Vision is an OBS plugin for pinball streams. It looks at your video and 
 
 It finds the flippers and the score without setup for each game. It does not use an account or an API key. All the work occurs on your computer. The plugin uses the internet only when you click **Check for updates**.
 
-![The stats overlay with example numbers](docs/overlay.png)
+![The plugin counts flips and then a center drain on a Sinbad game](docs/demo.gif)
+
+This recording shows the plugin on a Sinbad game. The plugin counts a drain a few seconds after the ball leaves the playfield.
 
 This is an early version. It makes mistakes on some games. See [Limits](#limits).
 
