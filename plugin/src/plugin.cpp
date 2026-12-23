@@ -212,7 +212,7 @@ static void grab(Filter *f, Filter::Ring &r, obs_source_t *target, float k, doub
 // Gold border around the card of the player who's up. Drawn on top of what the filter passes on, so the plugin never reads its own border
 static void drawCard(Filter *f, obs_source_t *target) {
 	pv::Box c; double since; { std::lock_guard<std::mutex> l(f->boxMx); c = f->card; since = f->cardSince; } uint32_t w = obs_source_get_base_width(target), h = obs_source_get_base_height(target); if (!c.w || !w || !h) return;
-	float k = std::min(1920.f / w, 1080.f / h), a = (float)std::clamp(((obs_get_video_frame_time() - f->t0) / 1e9 - since) / .4, 0., 1.), b = 7 / k, x0 = std::max(0.f, c.x / k), y0 = std::max(0.f, c.y / k), x1 = std::min((float)w, (c.x + c.w) / k), y1 = std::min((float)h, (c.y + c.h) / k);
+	float k = std::min(1920.f / w, 1080.f / h), a = (float)std::clamp(((obs_get_video_frame_time() - f->t0) / 1e9 - since) / .4, 0., 1.), b = 7 / k, o = 4 / k, x0 = std::max(0.f, c.x / k - o), y0 = std::max(0.f, c.y / k - o), x1 = std::min((float)w, (c.x + c.w) / k + o), y1 = std::min((float)h, (c.y + c.h) / k + o);
 	gs_effect_t *e = obs_get_base_effect(OBS_EFFECT_SOLID); vec4 col; vec4_set(&col, 1, .82f, .25f, a); if (gs_framebuffer_srgb_enabled()) gs_float3_srgb_nonlinear_to_linear(col.ptr); gs_effect_set_vec4(gs_effect_get_param_by_name(e, "color"), &col);
 	gs_blend_state_push(); gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
 	const float r[4][4] = {{x0, y0, x1, y0 + b}, {x0, y1 - b, x1, y1}, {x0, y0 + b, x0 + b, y1 - b}, {x1 - b, y0 + b, x1, y1 - b}};

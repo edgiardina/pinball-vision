@@ -123,12 +123,12 @@ void Board::number(double t) {
 void Board::told(int v, double t, double within) {
 	saidN = v == said && t - saidT < within ? saidN + 1 : 1; said = v; saidT = t; if (saidN < 2 || !layout0(t)) return;
 	most = std::max(most, v); count = std::max({count, most, 2}); toldP = v; if (v == player) return;
-	endedSince = true; endT = std::max(endT, t - 9); if (player) score = -1; player = v; turned = true;                 // the score we have is the last player's
+	endedSince = true; endT = std::max(endT, t - 9); if (player) score = bigWas = -1; player = v; turned = true;                 // the score we have is the last player's
 	 if (onEvent) onEvent("next", t); turned = false;
 }
 // Dot matrix games show the scores in the corners, with a bigger one for the player who's up. It blinks, so with a corner missing
 // the size has to differ more
-int Board::biggest(const std::vector<Text> &X, double px0, double px1) const {
+int Board::biggest(const std::vector<Text> &X, double px0, double px1, long long &value) const {
 	std::vector<const Text *> v; for (auto &x : X) { double c = (x.x0 + x.x1) / 2; int d = 0; bool ok = x.conf > .55f && !(c > px0 && c < px1); for (char q : x.s) { if (isdigit((unsigned char)q) || q == 'O') d++; else if (!strchr(",. :'", q)) ok = false; } if (ok && (d >= 4 || x.s == "00")) v.push_back(&x); }
 	std::vector<double> sl; for (auto q : v) if (q->x1 - q->x0 > 1.8 * q->h) sl.push_back((q->ry - q->y) * 2 / (q->x1 - q->x0)); std::sort(sl.begin(), sl.end()); double tilt = sl.empty() ? 0 : sl[sl.size() / 2];
 	auto Y = [&](const Text *q) { return q->y - tilt * (q->x0 + q->x1) / 2; };            // the camera is rarely level
@@ -138,13 +138,17 @@ int Board::biggest(const std::vector<Text> &X, double px0, double px1) const {
 		if (r.size() < 3 || r.size() > 4 || hi > 1.4 * lo || b->h < (r.size() == 4 ? 1.12 : 1.2) * hi || b->h > 1.9 * hi) continue;
 		for (auto q : r) { x0 = std::min(x0, q->x0); x1 = std::max(x1, q->x1); y0 = std::min(y0, Y(q)); y1 = std::max(y1, Y(q)); } if (x1 - x0 < 5 * b->h || y1 - y0 < .9 * b->h) continue;
 		auto corner = [&](const Text *q) { return (Y(q) > (y0 + y1) / 2 ? 2 : 0) + ((q->x0 + q->x1) / 2 > (x0 + x1) / 2 ? 1 : 0); }; int used = 0; for (auto q : r) used |= 1 << corner(q);
-		int n = 0; for (int k = 0; k < 4; k++) n += used >> k & 1; int c = corner(b) + 1; if (n == (int)r.size() && (n == 4 || !toldP || ((used >> (toldP - 1) & 1) && (c == toldP % 4 + 1 || c == 1 || c == toldP)))) return c;
+		int n = 0; for (int k = 0; k < 4; k++) n += used >> k & 1; int c = corner(b) + 1; if (n == (int)r.size() && (n == 4 || !toldP || ((used >> (toldP - 1) & 1) && (c == toldP % 4 + 1 || c == 1 || c == toldP)))) { std::string d; for (char q : b->s) if (isdigit((unsigned char)q)) d += q; value = b->conf > .8f && d.size() > 3 && d.size() < 12 && b->s.find('O') == std::string::npos ? std::stoll(d) : -1; return c; }
 	}
 	return 0;
 }
 void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, double py0, bool ended) {
 	if (ended) endedSince = drained = true, endT = t;
-	if (int v = biggest(X, px0, px1)) told(v, t, 20);
+	long long big = -1;
+	if (int v = biggest(X, px0, px1, big)) {
+		told(v, t, 20); if (v == toldP && v == player && big > 0 && layout0(t)) { if (big >= bigWas && big < bigWas * 1.5 && big > score) score = big; bigWas = big; }        // seen twice, so not a misread
+	}
+	long long before = score; int who = player;
 	for (auto &x : X) {
 		double cx = (x.x0 + x.x1) / 2; if (cx > px0 && cx < px1 && x.y > py0) continue;                                              // printed on the playfield
 		std::string u = upper(x.s);
@@ -177,6 +181,8 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 		score = p.cur; number(t); turned = false; if (g == 0) { if (onEvent) { if (p.cur < p.was / 8) top = 0; onEvent(p.cur < p.was / 8 ? "newgame" : "lower", t); } }      // a new game starts near zero, anything else is a misread or another player on a shared display
 		 else if (onPoints) onPoints(g, t);
 	}
+	// On a shared display a jackpot or someone else's score can look like the score. A real one doesn't drop or triple
+	if (toldP && player == who && before > 0 && layout0(t) && (score < before || score > before * 3)) score = before;
 	guessNext(t);
 }
 }

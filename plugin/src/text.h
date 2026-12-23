@@ -29,11 +29,11 @@ class Board {
 public:
 	std::function<void(long long points, double t)> onPoints;
 	std::function<void(const std::string &what, double t)> onEvent;          // "saved", "bonus", "ball", "player", "newgame", "lower"
-	int ball = 0, player = 0; bool turned = false; long long score = -1; int count = 0;                // count = players with their own display, as far as we've seen
+	int ball = 0, player = 0; bool turned = false; long long score = -1, bigWas = -1; int count = 0;                // count = players with their own display, as far as we've seen
 	void feed(const std::vector<Text> &x, double t, double px0, double px1, double py0, bool ballEnded);
 	bool tracking() const { return active >= 0; }
 private:
-	void number(double t); std::vector<int> group(double t, bool loose) const, layout(double t) const; bool layout0(double t) const; void guessNext(double t), told(int player, double t, double within); int biggest(const std::vector<Text> &x, double px0, double px1) const;
+	void number(double t); std::vector<int> group(double t, bool loose) const, layout(double t) const; bool layout0(double t) const; void guessNext(double t), told(int player, double t, double within); int biggest(const std::vector<Text> &x, double px0, double px1, long long &value) const;
 	std::vector<Place> P; int active = -1, bc = 0, bn = 0, bonusN = 0; double bonusT = -1e9, savedT = -1e9, bonusSeen = -1e9; bool endedSince = false; double endT = -1e9; int numCand = 0, numN = 0, guess = -1, guessed = 0, top = 0, said = 0, saidN = 0, toldP = 0, most = 0; double saidT = -1e9;  double guessT = -1e9; bool drained = false;
 	mutable std::vector<int> four;                                            // the last complete 2 x 2 or 1 x 4 set of displays
 };
