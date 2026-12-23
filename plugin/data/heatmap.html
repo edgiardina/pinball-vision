@@ -10,20 +10,22 @@
 </style>
 <div id="c"><div id="t"><div id="h"></div><div id="p"></div><div id="d"></div><div id="k"><i></i><div><span>Less time</span><span>More time</span></div></div></div><div id="f"><img alt=""><canvas></canvas></div></div>
 <script>
-const SECONDS=6,$=i=>document.getElementById(i),img=document.querySelector('img'),cv=document.querySelector('canvas');let hasScore=false,play=0,limit=Infinity,timer;
+const SECONDS=6,$=i=>document.getElementById(i),img=document.querySelector('img'),cv=document.querySelector('canvas');let hasScore=false,play=0,rose=0,tail=false,limit=Infinity,timer;
 const hide=()=>{clearTimeout(timer);$('c').classList.remove('on');limit=Infinity};
 // Color and opacity for each amount of time, least first
 const ramp=[[0,120,20,40,0],[.12,150,25,45,.25],[.35,226,60,40,.72],[.65,255,150,40,.86],[.88,255,226,90,.92],[1,255,255,225,.95]];
 const color=v=>{let i=1;while(ramp[i][0]<v)i++;const a=ramp[i-1],b=ramp[i],k=(v-a[0])/(b[0]-a[0]);return a.slice(1).map((x,j)=>x+(b[j+1]-x)*k)};
 $('k').querySelector('i').style.background='linear-gradient(90deg,'+[.12,.35,.65,.88,1].map(v=>'rgb('+color(v).slice(0,3).join()+')').join()+')';
-window.addEventListener('pinballStats',e=>{hasScore=e.detail.score_found;play=e.detail.play_seconds;
-// Play time only goes up with a ball in play. Flips don't tell, some players still flip after a drain
-if(play>=limit)hide()});
+window.addEventListener('pinballStats',e=>{const p=e.detail.play_seconds,now=Date.now();hasScore=e.detail.score_found;
+// Play time goes up with a ball in play, but also for a few seconds after a drain. So it has to stop first, then go up again.
+// Flips don't tell, some players still flip after a drain
+if(p>play){tail=tail&&now-rose<1600;rose=now;if(tail)limit=p+2}
+play=p;if(play>=limit)hide()});
 window.addEventListener('pinballHeatmap',async e=>{const m=e.detail,q=atob(m.heat),g=document.createElement('canvas');g.width=m.columns;g.height=m.rows;
 const x=g.getContext('2d'),o=x.createImageData(m.columns,m.rows);for(let i=0;i<q.length;i++){const c=color(q.charCodeAt(i)/255);o.data.set([c[0],c[1],c[2],c[3]*255],i*4)}x.putImageData(o,0,0);
 const s=m.columns*8/m.width,t=m.rows*8/m.height;cv.width=m.width;cv.height=m.height;const y=cv.getContext('2d');y.imageSmoothingQuality='high';y.drawImage(g,0,0,m.width*s,m.height*t);
 img.src=m.image;try{await img.decode()}catch{return}
 $('h').textContent=m.ball?'Ball '+m.ball+' heatmap':'Ball heatmap';$('p').textContent=hasScore?'Player '+m.player:'';
 const d=m.drain;$('d').textContent=d==='unknown'?'':d.startsWith('between')?'Drained '+d:d[0].toUpperCase()+d.slice(1)+' drain';
-$('c').classList.add('on');limit=play+2;clearTimeout(timer);timer=setTimeout(hide,SECONDS*1000)});
+$('c').classList.add('on');limit=play+2;tail=true;clearTimeout(timer);timer=setTimeout(hide,SECONDS*1000)});
 </script>
