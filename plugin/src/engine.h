@@ -33,7 +33,9 @@ struct Stats {
 };
 
 class TextReader; class Board;
-class Net;
+class Net; class Heat;
+// Adds each hit to the track it continues, or starts a new one. `reach` is in flipper lengths, `back` is how many points to take the speed from.
+void linkHits(std::vector<std::shared_ptr<Track>> &live, std::vector<std::shared_ptr<Track>> &tracks, const std::vector<Pt> &d, double f, double L, double reach, size_t back);
 class Engine {
 public:
 	Engine(const std::wstring &dataDir, bool gpu);
@@ -44,11 +46,16 @@ public:
 	void feedCrop(const uint8_t *bgra, int stride, double t, int gen);       // every frame, call before feedWide for the same frame
 	void feedWide(const uint8_t *bgra, int stride, double t);                // 960x540, about 4 times a second
 	void feedScreen(const uint8_t *bgra, int stride, double t);              // 1920x1080, about twice a second
+	Box fieldBox() const;                                                    // the playfield above box(), for the heatmap. w == 0 until known
+	void feedField(const uint8_t *bgra, int stride, double t, int gen);      // that region at 30 frames a second, only needed for the heatmap. Can have its own thread
 	void finish();                                                           // end of file: settle what's still pending
 	void reset();
 	Stats stats() const;
 	std::vector<Arm> arms() const;
 	std::function<void(const Event &)> onEvent;
+	std::function<void(const std::string &)> onHeat;                         // picture and heat grid of a ball as JSON, soon after its drain. Called from feedScreen
+	std::atomic<bool> heatOn{false};                                         // off = no work for the heatmap at all
+	double msField() const;
 	double msCrop = 0, msWide = 0, msText = 0;                                           // running averages
 	std::string device;
 
@@ -86,6 +93,7 @@ private:
 	struct Cand { double f; std::string side; };
 	std::deque<Cand> pending;
 	std::vector<std::unique_ptr<Watch>> watch;
+	std::unique_ptr<Heat> heat; std::atomic<double> flippersAt{-1e9};        // last time both flippers were in view
 	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::recursive_mutex smx;
 	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
 	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}; std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1, readyAt = -1; bool playerKnown = false;

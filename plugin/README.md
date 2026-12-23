@@ -18,6 +18,15 @@ The plugin finds the flippers after the first few flips. It reports a drain appr
 
 In the filter settings, use **Show stats for** to select this ball, this player, this game, or everything since the last reset. The plugin always counts all four. A change of this setting does not delete stats.
 
+## Show a heatmap after each drain
+
+In the filter settings, click **Add the ball heatmap to this scene**. The page is transparent during play. Approximately 5 seconds after a drain, it covers the scene for 6 seconds. If the next ball is in play, it goes away earlier. It shows a still picture of the playfield. The colors show where the ball spent its time. After a ball save, the plugin keeps the positions and adds the next ones.
+
+- Put the filter on the source or scene that shows the playfield. Do not put the heatmap in that scene. The plugin does not show it there, because it hides the game from the plugin. Make a new scene, add the first scene to it as a source, and put the heatmap in the new scene.
+- The plugin follows the ball on the full playfield only when a browser source has `heatmap` in its file name. This work uses more GPU time.
+- A ball that stops counts for half a second only. A long hold on a flipper thus does not hide the other areas.
+- The heatmap has gaps where a ramp or a toy hides the ball.
+
 ## Show one value as text
 
 Add a text source and give it one of these names. The plugin writes the value into it.
@@ -44,6 +53,8 @@ window.addEventListener('pinballStats', e => console.log(e.detail.flips_left));
 ```
 
 `data/overlay.html` is an example.
+
+After a drain, each browser source also receives a `pinballHeatmap` event. It contains the picture, the heat grid, the player, the ball number and the type of the drain. The ball number is 0 if the plugin does not know it. `data/heatmap.html` is an example.
 
 ## Limits
 

@@ -27,32 +27,43 @@ static std::wstring dataDir() {
 	return w.substr(0, w.find_last_of(L"/\\"));
 }
 
-struct Frame { std::vector<uint8_t> px; int stride = 0, gen = 0; bool wide = false, screen = false; double t = 0; };
-struct Shot { gs_stagesurf_t *s = nullptr; int w = 0, h = 0, gen = 0; bool wide = false, screen = false, full = false; double t = 0; };
+struct Frame { std::vector<uint8_t> px; int stride = 0, gen = 0; bool wide = false, screen = false, field = false; double t = 0; };
+struct Shot { gs_stagesurf_t *s = nullptr; int w = 0, h = 0, gen = 0; bool wide = false, screen = false, field = false, full = false; double t = 0; };
 
 struct Filter {
 	obs_source_t *self;
 	gs_texrender_t *tr = nullptr;
-	Shot shots[6]; int next = 0;                                               // read back a few frames late so the GPU never has to wait
+	struct Ring { Shot s[6]; int next = 0; } main, fieldRing;                  // read back a few frames late so the GPU never has to wait
 	bool fresh = false; double lastWide = -1, lastScreen = -1; uint64_t t0 = 0;
 	std::thread screenTh; std::mutex scMx; std::condition_variable scCv; Frame scFrame; bool scFull = false;   // reading text takes far longer than a frame, so it gets its own thread
+	std::thread fieldTh; std::mutex fdMx; std::condition_variable fdCv; std::deque<Frame> fdQ; double lastField = -1; pv::Box fieldBox;   // the heatmap has its own thread too, and only works if a page shows it
 	std::atomic<int> show{2};
 	std::thread th; std::mutex mx; std::condition_variable cv; std::deque<Frame> q; bool stop = false;
-	std::atomic<bool> wantReset{false}, ok{false};
+	std::atomic<bool> wantReset{false}, ok{false}, heatInView{false}, heatRefused{false};   // a heatmap inside the watched scene would hide the game from us
 	std::atomic<uint64_t> dropped{0}, seen{0};
 	std::mutex boxMx; pv::Box box; std::string status = "Loading the models...";
 };
 
 // ---- Sending stats to overlays ----
-static void publish(const std::string &json, const pv::Stats &s) {
-	struct Ctx { const std::string *json; const pv::Stats *s; } c{&json, &s};
+// True if whatever the filter is on also draws src
+static bool sees(Filter *f, obs_source_t *src) {
+	struct Ctx { obs_source_t *src; bool found; } c{src, false}; obs_source_t *parent = obs_filter_get_parent(f->self); if (!parent || parent == src) return parent != nullptr;
+	obs_source_enum_full_tree(parent, [](obs_source_t *, obs_source_t *child, void *p) { auto c = (Ctx *)p; if (child == c->src) c->found = true; }, &c); return c.found;
+}
+// Returns true if one of the browser sources is a heatmap page we can use, going by its file name
+static bool publish(Filter *f, const std::string &json, const char *event = "pinballStats") {
+	struct Ctx { Filter *f; const std::string *json; const char *event; bool heat, inView; } c{f, &json, event, false, false};
 	obs_enum_sources([](void *p, obs_source_t *src) {
 		auto c = (Ctx *)p; const char *id = obs_source_get_unversioned_id(src), *name = obs_source_get_name(src);
 		if (!id || !name) return true;
 		if (!strcmp(id, "browser_source")) {
-			calldata_t cd; calldata_init(&cd); calldata_set_string(&cd, "eventName", "pinballStats"); calldata_set_string(&cd, "jsonString", c->json->c_str());
+			obs_data_t *set = obs_source_get_settings(src); std::string page = obs_data_get_string(set, obs_data_get_bool(set, "is_local_file") ? "local_file" : "url"); obs_data_release(set);
+			bool heat = page.find("heatmap", page.find_last_of("/\\") + 1) != std::string::npos;      // not the folder, npos + 1 is 0
+			if (heat && sees(c->f, src)) { c->inView = true; return true; }
+			c->heat |= heat;
+			calldata_t cd; calldata_init(&cd); calldata_set_string(&cd, "eventName", c->event); calldata_set_string(&cd, "jsonString", c->json->c_str());
 			proc_handler_call(obs_source_get_proc_handler(src), "javascript_event", &cd); calldata_free(&cd);
-		} else if (!strncmp(name, "pinball.", 8) && !strncmp(id, "text_", 5)) {      // a text source named e.g. "pinball.flips_left" shows that number
+		} else if (!strcmp(c->event, "pinballStats") && !strncmp(name, "pinball.", 8) && !strncmp(id, "text_", 5)) {      // a text source named e.g. "pinball.flips_left" shows that number
 			obs_data_t *d = obs_data_create_from_json(c->json->c_str()); obs_data_item_t *i = obs_data_item_byname(d, name + 8);
 			if (i) {
 				std::string v = obs_data_item_gettype(i) == OBS_DATA_NUMBER ? std::to_string(obs_data_item_get_int(i)) : obs_data_item_gettype(i) == OBS_DATA_STRING ? obs_data_item_get_string(i) : "";
@@ -64,6 +75,8 @@ static void publish(const std::string &json, const pv::Stats &s) {
 		}
 		return true;
 	}, &c);
+	if (f->heatInView.exchange(c.inView) != c.inView) obs_source_update_properties(f->self);
+	return c.heat;
 }
 
 static void readScreen(Filter *f, pv::Engine *e) {
@@ -72,6 +85,15 @@ static void readScreen(Filter *f, pv::Engine *e) {
 		Frame fr; { std::unique_lock<std::mutex> l(f->scMx); f->scCv.wait(l, [&] { return f->stop || f->scFull; }); if (f->stop) return; fr = std::move(f->scFrame); f->scFull = false; }
 		try { e->feedScreen(fr.px.data(), fr.stride, fr.t); }
 		catch (const std::exception &x) { blog(LOG_ERROR, "[pinball-vision] can't read the score: %s", x.what()); return; }        // flips and drains still work
+	}
+}
+
+static void readField(Filter *f, pv::Engine *e) {
+	SetThreadDescription(GetCurrentThread(), L"pinball-vision heatmap"); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+	for (;;) {
+		Frame fr; { std::unique_lock<std::mutex> l(f->fdMx); f->fdCv.wait(l, [&] { return f->stop || !f->fdQ.empty(); }); if (f->stop) return; fr = std::move(f->fdQ.front()); f->fdQ.pop_front(); }
+		try { e->feedField(fr.px.data(), fr.stride, fr.t, fr.gen); }
+		catch (const std::exception &x) { blog(LOG_ERROR, "[pinball-vision] can't follow the ball for the heatmap: %s", x.what()); return; }
 	}
 }
 
@@ -89,8 +111,9 @@ static void work(Filter *f) {
 	pv::updateCheck(f->self); for (int i = 0; i < 100 && pv::updateState().step == pv::UpdateStep::Checking; i++) Sleep(50);
 	Sleep(200); if (pv::updateState().step == pv::UpdateStep::Available) pv::updateDownload(f->self);
 #endif
-	f->screenTh = std::thread(readScreen, f, e.get());
-	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); f->stop = true; } f->scCv.notify_all(); f->screenTh.join(); } } join{f};
+	e->onHeat = [f](const std::string &j) { publish(f, j, "pinballHeatmap"); };
+	f->screenTh = std::thread(readScreen, f, e.get()); f->fieldTh = std::thread(readField, f, e.get());
+	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); std::lock_guard<std::mutex> l2(f->fdMx); f->stop = true; } f->scCv.notify_all(); f->fdCv.notify_all(); f->screenTh.join(); f->fieldTh.join(); } } join{f};
 	f->ok = true; std::string last; double lastSend = -10, lastLog = 0;
 	for (;;) {
 		Frame fr;
@@ -99,9 +122,9 @@ static void work(Filter *f) {
 		try { if (fr.wide) e->feedWide(fr.px.data(), fr.stride, fr.t); else e->feedCrop(fr.px.data(), fr.stride, fr.t, fr.gen); }
 		catch (const std::exception &x) { blog(LOG_ERROR, "[pinball-vision] stopped: %s", x.what()); f->ok = false; std::lock_guard<std::mutex> l(f->boxMx); f->status = std::string("Stopped: ") + x.what(); return; }
 		auto s = e->stats(); auto j = s.json(f->show);
-		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
-		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) { publish(j, s); last = j; lastSend = fr.t; }   // resend now and then for overlays that just loaded
-		if (fr.t - lastLog > 60) { lastLog = fr.t; blog(LOG_INFO, "[pinball-vision] ball %.1f ms, flippers %.1f ms, text %.0f ms, frames %llu, dropped %llu, %s", e->msCrop, e->msWide, e->msText, (unsigned long long)f->seen, (unsigned long long)f->dropped, j.c_str()); }
+		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); f->fieldBox = e->fieldBox(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
+		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) { e->heatOn = publish(f, j); last = j; lastSend = fr.t; }   // resend now and then for overlays that just loaded
+		if (fr.t - lastLog > 60) { lastLog = fr.t; blog(LOG_INFO, "[pinball-vision] ball %.1f ms, flippers %.1f ms, text %.0f ms, heatmap %.1f ms, frames %llu, dropped %llu, %s", e->msCrop, e->msWide, e->msText, e->msField(), (unsigned long long)f->seen, (unsigned long long)f->dropped, j.c_str()); }
 	}
 }
 
@@ -109,32 +132,34 @@ static void work(Filter *f) {
 static void collect(Filter *f, Shot &s) {
 	if (!s.full) return; s.full = false; uint8_t *p; uint32_t ls;
 	if (!gs_stagesurface_map(s.s, &p, &ls)) return;
-	Frame fr; fr.stride = s.w * 4; fr.wide = s.wide; fr.screen = s.screen; fr.t = s.t; fr.gen = s.gen; fr.px.resize((size_t)fr.stride * s.h);
+	Frame fr; fr.stride = s.w * 4; fr.wide = s.wide; fr.screen = s.screen; fr.field = s.field; fr.t = s.t; fr.gen = s.gen; fr.px.resize((size_t)fr.stride * s.h);
 	for (int y = 0; y < s.h; y++) memcpy(&fr.px[(size_t)y * fr.stride], p + (size_t)y * ls, fr.stride);
 	gs_stagesurface_unmap(s.s); f->seen++;
 	if (fr.screen) { { std::lock_guard<std::mutex> l(f->scMx); f->scFrame = std::move(fr); f->scFull = true; } f->scCv.notify_one(); return; }
+	if (fr.field) { { std::lock_guard<std::mutex> l(f->fdMx); if (f->fdQ.size() < 6) f->fdQ.push_back(std::move(fr)); } f->fdCv.notify_one(); return; }
 	{ std::lock_guard<std::mutex> l(f->mx); if (f->q.size() < 12) f->q.push_back(std::move(fr)); else f->dropped++; }
 	f->cv.notify_one();
 }
-static void grab(Filter *f, obs_source_t *target, float k, double x, double y, double w, double h, int ow, int oh, bool isWide, int gen, double t, bool screen = false) {
-	Shot &s = f->shots[f->next]; f->next = (f->next + 1) % 6; collect(f, s);
+static void grab(Filter *f, Filter::Ring &r, obs_source_t *target, float k, double x, double y, double w, double h, int ow, int oh, bool isWide, int gen, double t, bool screen = false) {
+	Shot &s = r.s[r.next]; r.next = (r.next + 1) % 6; collect(f, s);
 	gs_texrender_reset(f->tr); if (!gs_texrender_begin(f->tr, ow, oh)) return;
 	vec4 c; vec4_zero(&c); gs_clear(GS_CLEAR_COLOR, &c, 0, 0); gs_ortho((float)x / k, (float)(x + w) / k, (float)y / k, (float)(y + h) / k, -100, 100);
 	gs_blend_state_push(); gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO); obs_source_video_render(target); gs_blend_state_pop(); gs_texrender_end(f->tr);
 	if (s.w != ow || s.h != oh) { gs_stagesurface_destroy(s.s); s.s = gs_stagesurface_create(ow, oh, GS_BGRA); s.w = ow; s.h = oh; }
 	if (!s.s) return;
-	gs_stage_texture(s.s, gs_texrender_get_texture(f->tr)); s.wide = isWide; s.screen = screen; s.gen = gen; s.t = t; s.full = true;
+	gs_stage_texture(s.s, gs_texrender_get_texture(f->tr)); s.wide = isWide; s.screen = screen; s.field = &r == &f->fieldRing; s.gen = gen; s.t = t; s.full = true;
 }
 static void render(void *d, gs_effect_t *) {
 	auto f = (Filter *)d; obs_source_t *target = obs_filter_get_target(f->self);
 	if (f->fresh && f->ok && target) {
 		f->fresh = false; uint32_t w = obs_source_get_base_width(target), h = obs_source_get_base_height(target);
 		if (w && h) {
-			float k = std::min(1920.f / w, 1080.f / h); double t = (obs_get_video_frame_time() - f->t0) / 1e9; pv::Box b; { std::lock_guard<std::mutex> l(f->boxMx); b = f->box; }
+			float k = std::min(1920.f / w, 1080.f / h); double t = (obs_get_video_frame_time() - f->t0) / 1e9; pv::Box b, h; { std::lock_guard<std::mutex> l(f->boxMx); b = f->box; h = f->fieldBox; }
 			bool srgb = gs_set_linear_srgb(false);
-			if (b.w) grab(f, target, k, b.x, b.y, b.w, b.h, b.outW, b.outH, false, b.gen, t);
-			if (t - f->lastWide >= .24) { f->lastWide = t; grab(f, target, k, 0, 0, 1920, 1080, 960, 540, true, 0, t); }
-			else if (t - f->lastScreen >= .48) { f->lastScreen = t; grab(f, target, k, 0, 0, 1920, 1080, 1920, 1080, false, 0, t, true); }
+			if (b.w) grab(f, f->main, target, k, b.x, b.y, b.w, b.h, b.outW, b.outH, false, b.gen, t);
+			if (t - f->lastWide >= .24) { f->lastWide = t; grab(f, f->main, target, k, 0, 0, 1920, 1080, 960, 540, true, 0, t); }
+			else if (t - f->lastScreen >= .48) { f->lastScreen = t; grab(f, f->main, target, k, 0, 0, 1920, 1080, 1920, 1080, false, 0, t, true); }
+			if (h.w && t - f->lastField >= 1.6 / 60) { f->lastField = t; grab(f, f->fieldRing, target, k, h.x, h.y, h.w, h.h, h.outW, h.outH, false, h.gen, t); }
 			gs_set_linear_srgb(srgb);
 		}
 	}
@@ -142,17 +167,28 @@ static void render(void *d, gs_effect_t *) {
 }
 
 // ---- Settings: nothing needs configuring ----
-static bool addOverlay(obs_properties_t *, obs_property_t *, void *) {
-	char *file = obs_module_file("overlay.html"); obs_source_t *cur = obs_frontend_get_current_scene(); obs_scene_t *scene = obs_scene_from_source(cur);
+static bool addPage(const char *page, const char *title, int w, int h) {
+	char *file = obs_module_file(page); obs_source_t *cur = obs_frontend_get_current_scene(); obs_scene_t *scene = obs_scene_from_source(cur);
 	if (file && scene) {
-		char *full = os_get_abs_path_ptr(file); obs_data_t *s = obs_data_create(); obs_data_set_bool(s, "is_local_file", true); obs_data_set_string(s, "local_file", full ? full : file); obs_data_set_int(s, "width", 460); obs_data_set_int(s, "height", 500);
-		obs_source_t *b = obs_source_create("browser_source", "Pinball stats", s, nullptr); if (b) { obs_scene_add(scene, b); obs_source_release(b); } obs_data_release(s); bfree(full);
+		char *full = os_get_abs_path_ptr(file); obs_data_t *s = obs_data_create(); obs_data_set_bool(s, "is_local_file", true); obs_data_set_string(s, "local_file", full ? full : file); obs_data_set_int(s, "width", w); obs_data_set_int(s, "height", h);
+		obs_source_t *b = obs_source_create("browser_source", title, s, nullptr); if (b) { obs_scene_add(scene, b); obs_source_release(b); } obs_data_release(s); bfree(full);
 	}
 	obs_source_release(cur); bfree(file); return false;
+}
+static bool addOverlay(obs_properties_t *, obs_property_t *, void *) { return addPage("overlay.html", "Pinball stats", 460, 500); }
+static bool addHeatmap(obs_properties_t *, obs_property_t *, void *d) {
+	auto f = (Filter *)d; obs_source_t *cur = obs_frontend_get_current_scene(); bool bad = cur && sees(f, cur); obs_source_release(cur);
+	if (f->heatRefused.exchange(bad) != bad) obs_source_update_properties(f->self);
+	return bad ? false : addPage("heatmap.html", "Pinball heatmap", 1920, 1080);
 }
 static obs_properties_t *props(void *d) {
 	auto f = (Filter *)d; auto p = obs_properties_create(); std::string s; { std::lock_guard<std::mutex> l(f->boxMx); s = f->status; }
 	obs_properties_add_text(p, "status", s.c_str(), OBS_TEXT_INFO); obs_properties_add_button(p, "overlay", "Add the stats overlay to this scene", addOverlay);
+	obs_properties_add_button(p, "heatmap", "Add the ball heatmap to this scene", addHeatmap);
+	if (f->heatRefused || f->heatInView) {
+		auto w = obs_properties_add_text(p, "heat_warning", "The heatmap can't be in the scene that this filter watches, because it would hide the game from the plugin. Make a new scene, add this scene to it as a source, switch to the new scene, and add the heatmap there.", OBS_TEXT_INFO);
+		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
+	}
 	auto l = obs_properties_add_list(p, "show", "Show stats for", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(l, "This ball", 0); obs_property_list_add_int(l, "This player", 1); obs_property_list_add_int(l, "This game", 2); obs_property_list_add_int(l, "Everything since the last reset", 3);
 	obs_properties_add_button(p, "reset", "Reset the stats", [](obs_properties_t *, obs_property_t *, void *d) { ((Filter *)d)->wantReset = true; return false; });
@@ -178,7 +214,7 @@ static void *create(obs_data_t *set, obs_source_t *src) {
 }
 static void destroy(void *d) {
 	auto f = (Filter *)d; { std::lock_guard<std::mutex> l(f->mx); f->stop = true; } f->cv.notify_all(); f->th.join();
-	obs_enter_graphics(); for (auto &s : f->shots) gs_stagesurface_destroy(s.s); gs_texrender_destroy(f->tr); obs_leave_graphics(); delete f;
+	obs_enter_graphics(); for (auto *r : {&f->main, &f->fieldRing}) for (auto &s : r->s) gs_stagesurface_destroy(s.s); gs_texrender_destroy(f->tr); obs_leave_graphics(); delete f;
 }
 bool obs_module_load(void) {
 	pv::updateCleanup();

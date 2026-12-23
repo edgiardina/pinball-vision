@@ -10,6 +10,7 @@
 #include <sstream>
 #include "engine.h"
 #include "text.h"
+#include "heat.h"
 
 namespace pv {
 static const double PI = 3.14159265358979323846;
@@ -129,10 +130,14 @@ struct Engine::Watch {
 Engine::Engine(const std::wstring &d, bool g) : dir(d), gpu(g) {
 	st.player = 1;
 	wide = std::make_unique<Net>(dir + L"\\flippers.onnx", 3, 544, 960, gpu);
+	heat = std::make_unique<Heat>(dir, gpu);
 	device = wide->onGpu ? "GPU" : "CPU";
 }
 Engine::~Engine() = default;
 Box Engine::box() const { std::lock_guard<std::mutex> l(mx); return bx; }
+Box Engine::fieldBox() const { return heatOn ? heat->box() : Box(); }
+void Engine::feedField(const uint8_t *px, int stride, double t, int gen) { heat->feed(px, stride, t, gen); }
+double Engine::msField() const { return heat->ms; }
 Stats Engine::stats() const { std::lock_guard<std::mutex> l(mx); return st; }
 std::vector<Arm> Engine::arms() const { std::lock_guard<std::mutex> l(mx); return cur; }
 void Engine::reset() { std::lock_guard<std::mutex> l(mx); Stats n; n.ready = st.ready; n.flippers = st.flippers; n.score = st.score; n.player = st.player; n.ball = st.ball; st = n; }
@@ -200,7 +205,7 @@ static bool facing(const std::vector<Arm> &A, Arm &l, Arm &r) {
 
 void Engine::regroup(double t) {
 	auto seenNear = [&](V2 p, double since) { std::set<int> f; for (auto &h : hits) if (h.t > since && dist(h.p, p) < 18 && h.s > .2) f.insert(h.f); return (int)f.size(); };
-	if (have && std::min(seenNear(left.p, t - 2.1), seenNear(right.p, t - 2.1)) >= 4) lastSeen = t;
+	if (have && std::min(seenNear(left.p, t - 2.1), seenNear(right.p, t - 2.1)) >= 4) flippersAt = lastSeen = t;
 	std::vector<Hit> use(hits.begin(), hits.end());
 	bool moved = have && t - lastSeen > 6;
 	if (moved) { use.clear(); for (auto &h : hits) if (h.t > lastSeen + 1) use.push_back(h); }   // camera or game changed: only trust what came after
@@ -222,7 +227,7 @@ void Engine::regroup(double t) {
 		b.gen = bx.gen + 1;
 		if (!ball || ball->w != b.outW || ball->h != b.outH) ball = std::make_unique<Net>(dir + L"\\ball.onnx", 5, b.outH, b.outW, gpu);
 		tracks.clear(); live.clear(); grays.clear(); watch.clear(); if (moved) pending.clear();
-		lastSeen = t;
+		flippersAt = lastSeen = t; heat->aim(l, r, A, (int)(b.y + .5 * L), have && (dist(l.p, left.p) > 24 || dist(r.p, right.p) > 24));
 	}
 	{
 		std::lock_guard<std::mutex> g(mx);
@@ -294,16 +299,19 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 }
 
 void Engine::link(std::vector<Pt> &d, double f) {
-	double L = std::max(left.L, right.L); std::vector<char> used(d.size());
+	linkHits(live, tracks, d, f, std::max(left.L, right.L), .4, 3);
+	tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [&](auto &t) { return t->q.back().f < f - 1200; }), tracks.end());
+}
+void linkHits(std::vector<std::shared_ptr<Track>> &live, std::vector<std::shared_ptr<Track>> &tracks, const std::vector<Pt> &d, double f, double L, double reach, size_t back) {
+	std::vector<char> used(d.size());
 	live.erase(std::remove_if(live.begin(), live.end(), [&](auto &t) { return f - t->q.back().f > 10.5; }), live.end());
 	std::stable_sort(live.begin(), live.end(), [](auto &a, auto &b) { return a->q.size() > b->q.size(); });
 	for (auto &t : live) {
-		auto &q = t->q; const Pt &a = q.back(), &b = q.size() > 2 ? q[q.size() - 3] : q[0]; double gp = f - a.f, dt = std::max(1., a.f - b.f), vx = (a.x - b.x) / dt, vy = (a.y - b.y) / dt, lim = .4 * L + .5 * std::hypot(vx, vy) * gp; int k = -1;
+		auto &q = t->q; const Pt &a = q.back(), &b = q.size() >= back ? q[q.size() - back] : q[0]; double gp = f - a.f, dt = std::max(1., a.f - b.f), vx = (a.x - b.x) / dt, vy = (a.y - b.y) / dt, lim = reach * L + .5 * std::hypot(vx, vy) * gp; int k = -1;
 		for (size_t u = 0; u < d.size(); u++) { double r = std::hypot(d[u].x - a.x - vx * gp, d[u].y - a.y - vy * gp); if (!used[u] && r < lim) { lim = r; k = (int)u; } }
 		if (k >= 0) { used[k] = 1; q.push_back(d[k]); }
 	}
 	for (size_t u = 0; u < d.size(); u++) if (!used[u]) { auto t = std::make_shared<Track>(); t->q.push_back(d[u]); live.push_back(t); tracks.push_back(t); }
-	tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [&](auto &t) { return t->q.back().f < f - 1200; }), tracks.end());
 }
 static bool solid(const Track &t, double L) {
 	if (t.q.size() < 5) return false; double a = 1e9, b = -1e9, c = 1e9, d = -1e9;
@@ -360,7 +368,7 @@ void Engine::judge(double f, bool end) {
 	std::vector<std::shared_ptr<Track>> done; for (auto &t : tracks) if (!t->judged && f - t->q.back().f >= Q) done.push_back(t);
 	std::sort(done.begin(), done.end(), [](auto &a, auto &b) { return a->q.back().f < b->q.back().f; });
 	for (auto &t : done) {
-		t->judged = true; std::string side; double e = t->q.back().f;
+		t->judged = true; heat->add(*t, 1); std::string side; double e = t->q.back().f;
 		if (!solid(*t, L) || !passes(*t, side)) continue;
 		bool again = false;                                                                                  // a ball still in play above the flippers means it isn't over
 		for (auto &o : tracks) if (solid(*o, L)) for (auto &z : o->q) again |= z.f > e + 6 && z.f < e + Q && z.y < tipy - .3 * L;
@@ -381,12 +389,12 @@ void Engine::judge(double f, bool end) {
 			else { st.each([&](Tally &a) { a.drains[c.side]++; }); st.lastDrain = c.side; drainTimes.push_back(c.f / 60); if (drainTimes.size() > 50) drainTimes.pop_front(); }
 		}
 		emit(saved ? "saved" : "drain", c.side, c.f / 60);
-		if (!saved) { ended = true; if (!screenKnown) { endAt = c.f / 60; newBall(c.f / 60); } }
+		if (!saved) { int p, b; { std::lock_guard<std::mutex> l(mx); p = st.player; b = st.ball; } heat->drain(c.f / 60, c.side, p, b); ended = true; if (!screenKnown) { endAt = c.f / 60; newBall(c.f / 60); } }
 	}
 }
 // The next ball starts: flips after `since` already belong to it
 void Engine::newBall(double since) {
-	std::lock_guard<std::mutex> l(mx); int f[2] = {0, 0}; for (int i = 0; i < 2; i++) for (double q : recent[i]) f[i] += q > since + .5;
+	std::lock_guard<std::mutex> l(mx); heat->ballEnd(since, st.player, st.ball); int f[2] = {0, 0}; for (int i = 0; i < 2; i++) for (double q : recent[i]) f[i] += q > since + .5;
 	int was = st.ballT.flipsL + st.ballT.flipsR; f[0] = std::min(f[0], st.ballT.flipsL); f[1] = std::min(f[1], st.ballT.flipsR);
 	if (was - f[0] - f[1] > 0) st.lastBallFlips = was - f[0] - f[1];
 	st.ballT = Tally(); st.ballT.flipsL = f[0]; st.ballT.flipsR = f[1];
@@ -426,9 +434,12 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 	// A bonus screen with no drain just before it means we missed the drain. Count it, but don't guess which way it went.
 	if (bonusAt > 0 && t - bonusAt > 8) {
 		bool seen = false; { std::lock_guard<std::mutex> l(mx); for (double q : drainTimes) seen |= q > bonusAt - 14 && q < bonusAt + 3; seen |= readyAt < 0 || bonusAt < readyAt + 15; if (!seen) { auto me = st.ballT; st.each([](Tally &a) { a.drains["unknown"]++; }); st.ballT = me; st.lastDrain = "unknown"; } }
-		if (!seen) emit("drain", "unknown", bonusAt); bonusAt = -1;
+		if (!seen) { auto s = stats(); heat->drain(bonusAt, "unknown", s.player, s.ball); emit("drain", "unknown", bonusAt); } bonusAt = -1;
 	}
+	if (!heatOn) return;
+	if (t - flippersAt < 2) heat->screen(px, stride, t);
+	auto j = heat->take(t); if (!j.empty() && onHeat) onHeat(j);
 }
 bool Engine::playing(double t) const { return t - ballSeen < 5; }
-void Engine::finish() { if (have && !grays.empty()) judge(grays.back().t * 60, true); }
+void Engine::finish() { if (have && !grays.empty()) judge(grays.back().t * 60, true); if (heatOn) { auto j = heat->take(grays.empty() ? 0 : grays.back().t); if (!j.empty() && onHeat) onHeat(j); } }
 }

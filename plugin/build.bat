@@ -18,11 +18,11 @@ if "%1"=="plugin" (
   rem Import libraries made from OBS's list of functions, so the plugin links without building OBS
   lib /nologo /def:obs-exports\obs.def /name:obs.dll /machine:x64 /out:obj\obs.lib || exit /b 1
   lib /nologo /def:obs-exports\obs-frontend-api.def /name:obs-frontend-api.dll /machine:x64 /out:obj\obs-frontend-api.lib || exit /b 1
-  cl %OPT% %VER% %INC% /LD src\plugin.cpp src\engine.cpp src\text.cpp src\update.cpp /Foobj\ /Fe:bin\pinball-vision.dll /link obj\obs.lib obj\obs-frontend-api.lib user32.lib winhttp.lib bcrypt.lib || exit /b 1
+  cl %OPT% %VER% %INC% /LD src\plugin.cpp src\engine.cpp src\heat.cpp src\text.cpp src\update.cpp /Foobj\ /Fe:bin\pinball-vision.dll /link obj\obs.lib obj\obs-frontend-api.lib user32.lib gdiplus.lib ole32.lib winhttp.lib bcrypt.lib || exit /b 1
 ) else if "%1"=="tools" (
   rem Score replay and text dump, for work on the score reader
-  cl %OPT% %INC% src\replay.cpp src\engine.cpp src\text.cpp /Foobj\ /Fe:bin\replay.exe /link user32.lib || exit /b 1
-  cl %OPT% %INC% src\readdump.cpp src\engine.cpp src\text.cpp /Foobj\ /Fe:bin\readdump.exe /link user32.lib || exit /b 1
+  cl %OPT% %INC% src\replay.cpp src\engine.cpp src\heat.cpp src\text.cpp /Foobj\ /Fe:bin\replay.exe /link user32.lib gdiplus.lib ole32.lib || exit /b 1
+  cl %OPT% %INC% src\readdump.cpp src\engine.cpp src\heat.cpp src\text.cpp /Foobj\ /Fe:bin\readdump.exe /link user32.lib gdiplus.lib ole32.lib || exit /b 1
 ) else (
-  cl %OPT% %INC% src\cli.cpp src\engine.cpp src\text.cpp /Foobj\ /Fe:bin\pinball_cli.exe /link user32.lib || exit /b 1
+  cl %OPT% %INC% src\cli.cpp src\engine.cpp src\heat.cpp src\text.cpp /Foobj\ /Fe:bin\pinball_cli.exe /link user32.lib gdiplus.lib ole32.lib || exit /b 1
 )
