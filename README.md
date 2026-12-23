@@ -50,30 +50,53 @@ Versions 0.1.0 and 0.1.1 do not have this button. To update them, use the instal
 
 ## Use
 
-1. Right-click the source that shows the playfield. Select **Filters**.
-2. Below **Effect Filters**, click **+** and add **Pinball Vision**.
-3. Click **Add the stats overlay to this scene**.
-4. Close the filter window. Move the overlay to a position that does not hide the flippers.
-5. Play. The overlay shows "Finding the flippers" until the plugin sees the flippers move.
+Pinball Vision is a filter. You add it to a video source or to a scene, not to the **Sources** list.
 
-If the playfield and the game display are different cameras, put both cameras in one scene. Then add the filter to that scene.
+- If one video shows the playfield and the score, follow the steps in [One video](#one-video).
+- If the playfield and the score are on different cameras, follow the steps in [More than one camera](#more-than-one-camera).
 
-### Show a heatmap after each drain
+### One video
+
+1. Click the source that shows the game. Then click **Filters**.
+
+   ![The source and the Filters button in OBS](docs/step1.png)
+
+2. Below **Effect Filters**, click **+** and select **Pinball Vision**. Click **OK**.
+
+   ![The + button below Effect Filters](docs/step2.png)
+
+3. The settings show on the right. Click **Add the stats overlay to this scene**. If you want the heatmap, click **Add the ball heatmap to this scene**.
+
+   ![The two buttons in the plugin settings](docs/step3.png)
+
+4. Close the filter window. Move the overlay to a position that does not hide the flippers or the score.
+
+   ![The stats overlay in the scene](docs/step4.png)
+
+The overlay shows "Finding the flippers" until the plugin sees the flippers move.
+
+To open the settings again, click the source, click **Filters**, then click **Pinball Vision**.
+
+### More than one camera
+
+The plugin sees all that the scene shows. Thus the filter must be on the scene, not on one camera.
+
+1. Make a scene with the name "Cameras". Add the playfield camera and the score camera to it.
+2. Make a second scene with the name "Stream". Add the "Cameras" scene to it as a source.
+3. Stay in "Stream". In the **Sources** list, click "Cameras". Then click **Filters**.
+4. Do steps 2 to 4 of [One video](#one-video). OBS adds the overlay and the heatmap to "Stream".
+
+Use "Stream" for your stream. The heatmap cannot be in "Cameras", because it hides the game from the plugin.
+
+Make the playfield and the score as large as you can. The plugin cannot read a very small score.
+
+### Heatmap
 
 ![A heatmap of one ball on Sinbad](docs/heatmap-sinbad.jpg)
 
 ![A heatmap of one ball on Dolly Parton](docs/heatmap-dolly.jpg)
 
-Open the filter settings and click **Add the ball heatmap to this scene**. You do this one time only.
-
 Approximately 5 seconds after a drain, the heatmap covers the scene. It shows where the ball spent its time. After 6 seconds, or when the next ball is in play, it goes away.
-
-The heatmap cannot be in the scene that the filter watches, because it hides the game from the plugin. If your filter is on a scene, do these steps:
-
-1. Make a new scene.
-2. Add the first scene to the new scene as a source.
-3. Switch to the new scene.
-4. Click **Add the ball heatmap to this scene**.
 
 The heatmap uses more of your graphics card. If you do not add it, the plugin does not do this work.
 
