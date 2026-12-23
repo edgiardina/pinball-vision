@@ -10,6 +10,7 @@
 #include <sstream>
 #include "engine.h"
 #include "text.h"
+#include "cards.h"
 #include "heat.h"
 
 namespace pv {
@@ -95,7 +96,15 @@ std::string Stats::json(int show) const {
 	  << ",\"points\":\"" << commas(t.points) << "\",\"points_per_minute\":\"" << commas(ppm(t)) << "\",\"points_per_minute_this_ball\":\"" << commas(ppm(ballT)) << "\",\"points_per_flip\":\"" << commas(f ? t.points / f : 0) << "\",\"play_seconds\":" << (int)t.play
 	  << ",\"flips_left\":" << t.flipsL << ",\"flips_right\":" << t.flipsR << ",\"flips\":" << f << ",\"flips_this_ball\":" << ballT.flipsL + ballT.flipsR << ",\"flips_last_ball\":" << lastBallFlips
 	  << ",\"last_drain\":\"" << lastDrain << "\",\"ball_saves\":" << t.saves << ",\"drains\":" << n << ",\"drains_left\":" << l << ",\"drains_center\":" << c << ",\"drains_right\":" << r << ",\"drains_other\":" << n - l - c - r
-	  << ",\"drain_left_pct\":" << pct(l) << ",\"drain_center_pct\":" << pct(c) << ",\"drain_right_pct\":" << pct(r) << "}";
+	  << ",\"drain_left_pct\":" << pct(l) << ",\"drain_center_pct\":" << pct(c) << ",\"drain_right_pct\":" << pct(r);
+	auto quoted = [](const std::string &s) { std::string q = "\""; for (char c : s) if ((unsigned char)c >= 32) { if (c == '"' || c == '\\') q += '\\'; q += c; } return q + "\""; };
+	auto name = [&](int p) { auto i = this->names.find(p); return i == this->names.end() ? std::string() : i->second; };
+	o << ",\"name\":" << quoted(name(player)) << ",\"players\":["; bool first = true;
+	for (int p = 1; p <= 4; p++) {
+		auto a = players.find(p); auto b = scores.find(p); if (a == players.end() && b == scores.end()) continue; const Tally &w = a == players.end() ? none : a->second;
+		o << (first ? "" : ",") << "{\"player\":" << p << ",\"name\":" << quoted(name(p)) << ",\"score\":\"" << (b == scores.end() ? "" : commas(b->second)) << "\",\"points_per_minute\":\"" << commas(ppm(w)) << "\",\"flips\":" << w.flipsL + w.flipsR << ",\"drains\":" << w.drainTotal() << ",\"play_seconds\":" << (int)w.play << "}"; first = false;
+	}
+	o << "],\"ball_seconds\":" << (int)ballT.play << "}";
 	return o.str();
 }
 
@@ -143,7 +152,8 @@ void Engine::feedField(const uint8_t *px, int stride, double t, int gen) { heat-
 double Engine::msField() const { return heat->ms; }
 Stats Engine::stats() const { std::lock_guard<std::mutex> l(mx); return st; }
 std::vector<Arm> Engine::arms() const { std::lock_guard<std::mutex> l(mx); return cur; }
-void Engine::reset() { std::lock_guard<std::mutex> l(mx); Stats n; n.ready = st.ready; n.flippers = st.flippers; n.score = st.score; n.player = st.player; n.ball = st.ball; st = n; }
+void Engine::reset() { std::lock_guard<std::mutex> l(mx); Stats n; n.ready = st.ready; n.flippers = st.flippers; n.score = st.score; n.player = st.player; n.ball = st.ball; n.names = st.names; n.scores = st.scores; st = n; }
+Box Engine::upCard() const { std::lock_guard<std::mutex> l(mx); auto i = cardAt.find(st.player); return playerKnown && screens > 1 && cardAt.size() > 1 && i != cardAt.end() ? i->second : Box(); }
 void Engine::emit(const std::string &type, const std::string &side, double t, int player) { if (onEvent) onEvent({type, side, t, player}); }
 
 void Engine::feedWide(const uint8_t *px, int stride, double t) {
@@ -405,7 +415,7 @@ void Engine::newBall(double since) {
 
 // Whole screen, 1920x1080, about twice a second. Safe to call from another thread than the other feeds.
 void Engine::feedScreen(const uint8_t *px, int stride, double t) {
-	if (!reader) { reader = std::make_unique<TextReader>(dir, gpu); board = std::make_unique<Board>(); }
+	if (!reader) { reader = std::make_unique<TextReader>(dir, gpu); board = std::make_unique<Board>(); cards = std::make_unique<Cards>(); }
 	auto x = reader->read(px, stride); msText = reader->ms; std::lock_guard<std::recursive_mutex> g(smx);
 	board->onPoints = [&](long long p, double) { std::lock_guard<std::mutex> l(mx); st.score = board->score; if (playing(t)) st.each([&](Tally &a) { a.points += p; }); };
 	board->onEvent = [&](const std::string &w, double at) {
@@ -414,23 +424,26 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 		else if (w == "ball") {
 			bool changed; { std::lock_guard<std::mutex> l(mx); changed = st.ball != board->ball; st.ball = ballOf[st.player] = board->ball; }
 			screenKnown = true; if (changed && at - endAt > 15) { endAt = at; newBall(at - 2); }
-		} else if (w == "player") {
+		} else if (w == "player" || w == "next") {
+			bool next = w == "next"; if (next && at - endAt > 15) { endAt = at; newBall(at); }
 			if (board->turned && at - endAt > 60) { endAt = at; newBall(at - 2); }                     // we missed the end of the last ball
 			std::lock_guard<std::mutex> l(mx); int was = st.player, now = board->player;
 			if (was != now) {
-				if (board->turned && playerKnown) { st.players[was].add(st.ballT, -1); st.players[now].add(st.ballT); }       // a turn shows a few scores late, so this ball's stats went to the last player
+				if ((board->turned || next) && playerKnown) { st.players[was].add(st.ballT, -1); st.players[now].add(st.ballT); }       // a turn shows a few scores late, so this ball's stats went to the last player
 				else { Tally q = st.players[was]; st.players.erase(was); st.players[now].add(q); auto i = ballOf.find(was); if (i != ballOf.end()) { ballOf[now] = i->second; ballOf.erase(was); } }
 			}
 			playerKnown = true; st.player = now; board->ball = 0;                                         // read the ball number again
 			auto i = ballOf.find(now); if (i == ballOf.end() && freshGame) i = ballOf.insert({now, 1}).first; st.ball = i == ballOf.end() ? 0 : i->second;
 		} else if (w == "newgame") {
 			if (at - endAt > 60) { endAt = at; newBall(at - 5); }
-			std::lock_guard<std::mutex> l(mx); st.game = st.ballT; st.players.clear(); st.players[st.player] = st.ballT; ballOf.clear(); ballOf[st.player] = 1; st.ball = 1; freshGame = true; board->ball = 0;
+			std::lock_guard<std::mutex> l(mx); st.game = st.ballT; st.players.clear(); st.scores.clear(); st.players[st.player] = st.ballT; ballOf.clear(); ballOf[st.player] = 1; st.ball = 1; freshGame = true; board->ball = 0;
 		}
-		if (w == "lower") return;
+		if (w == "lower" || w == "next") { if (w == "next") emit("player", std::to_string(board->player), at); return; }
 		emit(w, w == "ball" ? std::to_string(board->ball) : w == "player" ? std::to_string(board->player) : "", at);
 	};
 	Box b = box(); double L = b.w ? std::max(left.L, right.L) : 0; board->feed(x, t, b.x, b.x + b.w, b.w ? b.y - 20 * L : 1e9, ended.exchange(false));
+	cards->feed(x, px, stride, t, b.w ? b.x : 1e9, b.x + b.w);
+	{ std::lock_guard<std::mutex> l(mx); screens = board->count; cardAt.clear(); st.names.clear(); for (auto &i : cards->players) { auto &c = i.second; Box q; q.x = (int)c.x; q.y = (int)c.y; q.w = (int)c.w; q.h = (int)c.h; cardAt[i.first] = q; if (!c.name.empty() && screens > 1) st.names[i.first] = c.name; } if (playerKnown && board->score >= 0) st.scores[st.player] = board->score; }
 	{ std::lock_guard<std::mutex> l(mx); st.score = board->score; if (lastScreen > 0 && t > lastScreen && t - lastScreen < 3 && playing(t)) st.each([&](Tally &a) { a.play += t - lastScreen; }); }
 	if (readyAt < 0 && box().w) readyAt = t;                                 // a drain from before we could see the flippers isn't ours to count
 	lastScreen = t;

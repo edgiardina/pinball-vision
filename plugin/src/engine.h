@@ -29,11 +29,12 @@ struct Stats {
 	Tally ballT, game, all; std::map<int, Tally> players;                     // everything is always counted, "show" only picks what the overlay gets
 	int lastBallFlips = 0, flippers = 0, player = 1, ball = 0; long long score = -1;
 	std::string lastDrain; bool ready = false;
+	std::map<int, long long> scores; std::map<int, std::string> names;       // by player number, names come from a tournament overlay on the stream
 	void each(const std::function<void(Tally &)> &f);
 	std::string json(int show = 3) const;                                    // 0 this ball, 1 this player, 2 this game, 3 everything
 };
 
-class TextReader; class Board;
+class TextReader; class Board; class Cards;
 class Net; class Heat;
 // Adds each hit to the track it continues, or starts a new one. `reach` is in flipper lengths, `back` is how many points to take the speed from.
 void linkHits(std::vector<std::shared_ptr<Track>> &live, std::vector<std::shared_ptr<Track>> &tracks, const std::vector<Pt> &d, double f, double L, double reach, size_t back);
@@ -55,6 +56,7 @@ public:
 	void finish();                                                           // end of file: settle what's still pending
 	void reset();
 	Stats stats() const;
+	Box upCard() const;                                                      // the card of the player who's up, w == 0 if there's none or we aren't sure who it is
 	std::vector<Arm> arms() const;
 	std::function<void(const Event &)> onEvent;
 	std::function<void(const std::string &)> onHeat;                         // picture and heat grid of a ball as JSON, soon after its drain. Called from feedScreen
@@ -98,7 +100,7 @@ private:
 	std::deque<Cand> pending;
 	std::vector<std::unique_ptr<Watch>> watch;
 	std::unique_ptr<Heat> heat; std::atomic<double> flippersAt{-1e9};        // last time both flippers were in view
-	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::recursive_mutex smx;
+	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::unique_ptr<Cards> cards; std::map<int, Box> cardAt; int screens = 0; std::recursive_mutex smx;
 	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
 	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}; std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1, readyAt = -1; bool playerKnown = false;
 	std::deque<double> recent[2];                                            // recent flip times, left and right

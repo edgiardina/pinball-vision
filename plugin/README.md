@@ -39,6 +39,8 @@ Add a text source and give it one of these names. The plugin writes the value in
 | `pinball.ball_saves` | Number of balls that the game returned |
 | `pinball.flips_left`, `pinball.flips_right`, `pinball.flips` | Number of flips |
 | `pinball.flips_this_ball`, `pinball.flips_last_ball` | Flips for one ball |
+| `pinball.ball_seconds` | Seconds of play on this ball |
+| `pinball.name` | Name of the current player, from a player card in the video |
 | `pinball.last_drain` | Type of the last drain |
 | `pinball.drains` | Number of drains |
 | `pinball.drains_left`, `pinball.drains_center`, `pinball.drains_right`, `pinball.drains_other` | Number of drains of each type |
@@ -46,7 +48,7 @@ Add a text source and give it one of these names. The plugin writes the value in
 
 ## Make your own overlay
 
-Each browser source in OBS receives a `pinballStats` event. The event contains all the values in the table, without the `pinball.` prefix.
+Each browser source in OBS receives a `pinballStats` event. The event contains all the values in the table, without the `pinball.` prefix. It also contains `players`, a list with the `player`, `name`, `score`, `points_per_minute`, `flips`, `drains` and `play_seconds` of each player.
 
 ```js
 window.addEventListener('pinballStats', e => console.log(e.detail.flips_left));

@@ -7,6 +7,7 @@ Pinball Vision is an OBS plugin for pinball streams. It looks at your video and 
 - Left flips, right flips, and flips for the current ball
 - Number and percentage of left outlane, center and right outlane drains
 - Number of saved balls
+- A gold border around the card of the player who is up
 - A slow motion replay of the last drain, and a heatmap of the ball
 
 It finds the flippers and the score without setup for each game. It does not use an account or an API key. All the work occurs on your computer. The plugin uses the internet only when you click **Check for updates**.
@@ -131,6 +132,27 @@ Add a **Media Source** and select a recording of a pinball game. Add the filter 
 
 Open the filter settings and use **Show stats for**. You can select this ball, this player, this game, or everything since the last reset. The plugin always counts all four. **Reset the stats** sets all the counts to zero.
 
+Use the check boxes below **Show on the stats overlay** to select the parts of the overlay. These parts are off until you select them:
+
+- **Points per flip**
+- **Time on this ball**
+- **Ball saves**
+- **All players**: the score and the drains of each player. This part shows after two players have a turn.
+
+If the overlay needs more space, the plugin increases the height of the **Pinball stats** source.
+
+### Show who is up
+
+![A gold border around the card of the player who is up](docs/player-up.png)
+
+If your stream shows Matchplay player cards, the plugin can put a gold border around the card of the current player. The names in this picture are not real.
+
+1. Put the player cards in the scene that has the filter.
+2. Open the filter settings.
+3. Select **Gold border around the card of the player who is up**.
+
+The stats overlay then also shows the name of the player. The cards must show "Player #1", "Player #2" and so on, or be in one column in the order of play. The border does not show if the plugin does not know who is up.
+
 ### Make your own layout
 
 You can show one value in a text source, or make your own overlay in HTML. The [plugin README](plugin/README.md) gives the names of the values.
@@ -139,7 +161,8 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 
 - A drain shows approximately 4 seconds after the ball is gone. This delay prevents false drains.
 - The score shows after it increases a few times. This frequently takes 10 to 40 seconds.
-- A change of player shows after the new player scores a few times. The plugin then moves the flips to the correct player.
+- On games with four score displays, a change of player shows a few seconds after the drain. If the plugin does not see the drain, the change shows after the new player scores.
+- On games with one display, a change of player shows when the game shows all the scores. This can take 10 to 20 seconds.
 
 ## Limits
 
@@ -148,6 +171,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 - The plugin can show a bonus value as the score for a short time.
 - The ball number does not show if the plugin cannot read it and did not see the start of the game.
 - Some games show the current player in one large score display. On these games, a change of player can look like a new game and set the "This game" stats to zero.
+- Some games do not show who is up in a way that the plugin can read. Then the gold border and the player names do not show.
 - During multiball, a drain counts only if no ball stays in play.
 - Without a DirectX 12 graphics card, the plugin is too slow for a 60 fps video.
 

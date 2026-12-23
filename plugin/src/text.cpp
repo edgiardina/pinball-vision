@@ -62,7 +62,7 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride) {
 // True if a is b with a digit or two lost, the usual misread on a flickering display
 static bool lost(long long a, long long b) { auto s = std::to_string(a), l = std::to_string(b); if (s.size() >= l.size()) return false; size_t i = 0; for (char c : l) if (i < s.size() && s[i] == c) i++; return i == s.size(); }
 long long Place::read(long long v, double t, bool ended) {
-	seen++; lastSeen = t; if (v == cand) n++; else { cand = v; n = 1; }
+	seen++; lastSeen = t; if (v == cand || (cur > 0 && cand > cur && v > cand && v < cand * 1.5 && v % 10 == 0)) n++; else n = 1; cand = v;          // a score that climbs on every reading never shows the same number twice
 	if (cur < 0) { if (n >= 2) cur = before = v; return -1; }
 	if (v == cur) { for (size_t i = 1; i < low.size(); i++) if (low[i] == low[i - 1]) { dips++; break; } low.clear(); return -1; }        // went down and came back: not a score
 	if (v > cur) {
@@ -76,10 +76,37 @@ long long Place::read(long long v, double t, bool ended) {
 	return -1;
 }
 static std::string upper(const std::string &s) { std::string u; for (char c : s) if (c != ' ') u += (char)toupper((unsigned char)c); return u; }
+// The displays that belong together, one for each player, in reading order
+std::vector<int> Board::group(double t, bool loose) const {
+	std::vector<int> v; const Place &a = P[active];
+	for (auto &p : P) if (&p == &a || (p.cur >= 0 && (p.cur % 10 == 0 || (loose && p.isScore())) && p.steady(t, loose ? .3 : .7) && std::abs(p.h - a.h) < .35 * a.h && std::hypot(p.r - a.r, p.y - a.y) < 18 * a.h && (p.cur >= 1000 || p.cur == 0 || (loose && p.up > 0)))) v.push_back(int(&p - P.data()));
+	return v;
+}
+// Same, but only if they form a clean grid or an even row, in player order. Another machine in the picture or numbers in the artwork don't line up like that
+std::vector<int> Board::layout(double t) const {
+	auto v = group(t, true); double h = P[active].h; std::vector<int> best; double err = 1e9; auto has2 = [&](const std::vector<int> &l) { return std::find(l.begin(), l.end(), active) != l.end(); }; auto has = [&](std::initializer_list<int> l) { return std::find(l.begin(), l.end(), active) != l.end(); };
+	for (int a : v) for (int b : v) for (int c : v) for (int d : v) {                        // a b above c d
+		if (a == b || a == c || a == d || b == c || b == d || c == d || !has({a, b, c, d})) continue; double w = P[b].r - P[a].r, w2 = P[d].r - P[c].r, y1 = P[c].y - P[a].y, y2 = P[d].y - P[b].y; if (std::min(w, w2) < 4 * h || std::min(y1, y2) < 2 * h) continue;
+		double e = (std::abs(P[a].r - P[c].r) + std::abs(P[b].r - P[d].r) + std::abs(w - w2)) / w + std::abs(y1 - y2) / std::max(y1, y2); if (std::abs(P[a].y - P[b].y) > .5 * std::min(y1, y2) || e > .8 || e >= err) continue; err = e; best = {a, b, c, d};
+	}
+	if (!best.empty()) return four = best;
+	if (has2(four)) return four;                                             // one of them can't be read right now
+	if (v.size() != 4) return {};                                            // two or three numbers in a row can be anything
+	 std::sort(v.begin(), v.end(), [&](int a, int b) { return P[a].r < P[b].r; }); double lo = 1e9, hi = 0;
+	for (size_t i = 1; i < v.size(); i++) { double g = P[v[i]].r - P[v[i - 1]].r; lo = std::min(lo, g); hi = std::max(hi, g); if (std::abs(P[v[i]].y - P[v[i - 1]].y) > .3 * g) return {}; }
+	if (lo < 4 * h || hi > 1.5 * lo) return {}; return four = v;
+}
+bool Board::layout0(double t) const { return active < 0 || layout(t).empty(); }      // no separate displays to go by
+// The ball is over and the bonus has stopped counting, so the next player is up. If that's wrong (an extra ball), the next score puts it right
+void Board::guessNext(double t) {
+	if (!drained || guess >= 0 || active < 0 || !player || t - endT < 1 || t - P[active].last < 3) return;
+	auto v = layout(t); if (v.empty() || (int)v.size() < count) return; drained = false;
+	int k = int(std::find(v.begin(), v.end(), active) - v.begin()), to = (k + 1) % (top ? std::min<int>(top, (int)v.size()) : (int)v.size()); if (v[to] == active) return;
+	guess = v[to]; guessT = t; score = P[guess].cur; player = guessed = to + 1; if (onEvent) onEvent("next", t);
+}
 void Board::number(double t) {
 	// Player number from where the score is: same-looking numbers nearby, read left to right, top to bottom
-	std::vector<const Place *> v; const Place &a = P[active];
-	for (auto &p : P) if (&p == &a || (p.cur >= 0 && p.cur % 10 == 0 && p.steady(t) && std::abs(p.h - a.h) < .35 * a.h && std::hypot(p.r - a.r, p.y - a.y) < 18 * a.h && (p.cur >= 1000 || p.cur == 0))) v.push_back(&p);
+	std::vector<const Place *> v; const Place &a = P[active]; for (int i : group(t, false)) v.push_back(&P[i]);
 	std::sort(v.begin(), v.end(), [](auto a, auto b) { return a->y < b->y; }); int best = 1, row = 0, rows = 1, left = 0; double r0 = 1e9, r1 = -1e9;
 	for (auto p : v) { r0 = std::min(r0, p->r); r1 = std::max(r1, p->r); }
 	double gap = 0, cut = 0; for (size_t i = 1; i < v.size(); i++) if (v[i]->y - v[i - 1]->y > gap) { gap = v[i]->y - v[i - 1]->y; cut = v[i]->y - gap / 2; }
@@ -87,33 +114,69 @@ void Board::number(double t) {
 	if (getenv("PV_DEBUG")) { printf("\n   %.1f group:", t); for (auto p : v) printf(" (%.0f,%.0f h%.0f)=%lld%s", p->r, p->y, p->h, p->cur, p == &a ? "*" : ""); }
 	for (auto p : v) left += p->r < a.r - a.h;
 	best = rows > 1 ? row * 2 + (r1 - r0 > 4 * a.h && a.r > (r0 + r1) / 2) + 1 : left + 1;      // two by two needs only one number per row and column to be readable
-	best = std::min(best, 4); numN = best == numCand ? numN + 1 : 1; numCand = best; if (numN < 3 && player) return; if (best != player) { player = best; if (onEvent) onEvent("player", t); }
+	auto g = layout(t); if (!g.empty()) { count = std::max(count, (int)g.size()); best = int(std::find(g.begin(), g.end(), active) - g.begin()) + 1; }
+	if (g.empty() && toldP) { player = toldP; return; }                                  // the game tells us itself
+	best = std::min(best, 4); numN = best == numCand ? numN + 1 : 1; numCand = best; if (numN < 3 && player) return; if (best != player) { player = best; if (guessed > 2 && best == 1) top = guessed - 1; guessed = 0;      // back to player 1 early: the other displays aren't in use
+		 if (onEvent) onEvent("player", t); }
+}
+// The game itself shows who's up. Only for displays that all players share, separate displays are more reliable
+void Board::told(int v, double t, double within) {
+	saidN = v == said && t - saidT < within ? saidN + 1 : 1; said = v; saidT = t; if (saidN < 2 || !layout0(t)) return;
+	most = std::max(most, v); count = std::max({count, most, 2}); toldP = v; if (v == player) return;
+	endedSince = true; endT = std::max(endT, t - 9); if (player) score = -1; player = v; turned = true;                 // the score we have is the last player's
+	 if (onEvent) onEvent("next", t); turned = false;
+}
+// Dot matrix games show the scores in the corners, with a bigger one for the player who's up. It blinks, so with a corner missing
+// the size has to differ more
+int Board::biggest(const std::vector<Text> &X, double px0, double px1) const {
+	std::vector<const Text *> v; for (auto &x : X) { double c = (x.x0 + x.x1) / 2; int d = 0; bool ok = x.conf > .55f && !(c > px0 && c < px1); for (char q : x.s) { if (isdigit((unsigned char)q) || q == 'O') d++; else if (!strchr(",. :'", q)) ok = false; } if (ok && (d >= 4 || x.s == "00")) v.push_back(&x); }
+	std::vector<double> sl; for (auto q : v) if (q->x1 - q->x0 > 1.8 * q->h) sl.push_back((q->ry - q->y) * 2 / (q->x1 - q->x0)); std::sort(sl.begin(), sl.end()); double tilt = sl.empty() ? 0 : sl[sl.size() / 2];
+	auto Y = [&](const Text *q) { return q->y - tilt * (q->x0 + q->x1) / 2; };            // the camera is rarely level
+	for (auto b : v) {
+		std::vector<const Text *> r{b}; double hi = 0, lo = 1e9, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+		for (auto q : v) if (q != b && std::abs(Y(q) - Y(b)) < 4 * b->h && std::max({0., q->x0 - b->x1, b->x0 - q->x1}) < 12 * b->h) { r.push_back(q); hi = std::max(hi, q->h); lo = std::min(lo, q->h); }
+		if (r.size() < 3 || r.size() > 4 || hi > 1.4 * lo || b->h < (r.size() == 4 ? 1.12 : 1.2) * hi || b->h > 1.9 * hi) continue;
+		for (auto q : r) { x0 = std::min(x0, q->x0); x1 = std::max(x1, q->x1); y0 = std::min(y0, Y(q)); y1 = std::max(y1, Y(q)); } if (x1 - x0 < 5 * b->h || y1 - y0 < .9 * b->h) continue;
+		auto corner = [&](const Text *q) { return (Y(q) > (y0 + y1) / 2 ? 2 : 0) + ((q->x0 + q->x1) / 2 > (x0 + x1) / 2 ? 1 : 0); }; int used = 0; for (auto q : r) used |= 1 << corner(q);
+		int n = 0; for (int k = 0; k < 4; k++) n += used >> k & 1; int c = corner(b) + 1; if (n == (int)r.size() && (n == 4 || !toldP || ((used >> (toldP - 1) & 1) && (c == toldP % 4 + 1 || c == 1 || c == toldP)))) return c;
+	}
+	return 0;
 }
 void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, double py0, bool ended) {
-	if (ended) endedSince = true, endT = t;
+	if (ended) endedSince = drained = true, endT = t;
+	if (int v = biggest(X, px0, px1)) told(v, t, 20);
 	for (auto &x : X) {
 		double cx = (x.x0 + x.x1) / 2; if (cx > px0 && cx < px1 && x.y > py0) continue;                                              // printed on the playfield
 		std::string u = upper(x.s);
-		size_t b = u.find("BALL");
+		size_t b = u.find("BALL"), w = u.find("PLAYER");      // "PLAYER 3 UP", on displays that all players share. Cards say "Player #3"
+		if (w != std::string::npos && x.conf > .8f && u.size() > w + 6 && u[w + 6] >= '1' && u[w + 6] <= '4' && u.compare(w + 7, std::string::npos, "UP") == 0 && w == 0) {
+			told(u[w + 6] - '0', t, 3);
+		}
 		if (b != std::string::npos && x.conf > .7f) {
 			size_t k = b + 4; while (k < u.size() && (u[k] == '#' || u[k] == ':' || u[k] == '.')) k++;
 			if ((b == 0 || !isalpha((unsigned char)u[b - 1])) && k < u.size() && u[k] >= '1' && u[k] <= '5' && k + 1 == u.size()) { int v = u[k] - '0'; bn = v == bc ? bn + 1 : 1; bc = v; if (bn >= 2 && v != ball) { ball = v; if (onEvent) onEvent("ball", t); } }
 			if ((u.find("BALLSAVED") != std::string::npos || u.find("SAVEUSED") != std::string::npos) && t - savedT > 6) { savedT = t; if (onEvent) onEvent("saved", t); }
 		}
-		if ((u == "BONUS" || u == "TOTALBONUS" || u == "ENDOFBALLBONUS" || u == "BONUSTOTAL" || u == "BALLBONUS") && x.h > 22) { bonusN = t - bonusSeen < 1.6 ? bonusN + 1 : 1; bonusSeen = t; if (bonusN == 2 && t - bonusT > 12) { bonusT = t; endedSince = true; endT = t; if (onEvent) onEvent("bonus", t); } }
+		if ((u == "BONUS" || u == "TOTALBONUS" || u == "ENDOFBALLBONUS" || u == "BONUSTOTAL" || u == "BALLBONUS") && x.h > 22) { bonusN = t - bonusSeen < 1.6 ? bonusN + 1 : 1; bonusSeen = t; if (bonusN == 2 && t - bonusT > 12) { bonusT = t; endedSince = drained = true; endT = t; if (onEvent) onEvent("bonus", t); } }
 		if (x.conf < .6f) continue; std::string d; bool ok = true; for (char c : x.s) { if (isdigit((unsigned char)c)) d += c; else if (!strchr(",. :'", c)) ok = false; }
 		size_t dot = x.s.rfind('.'); if (!ok || d.size() < 2 || d.size() > 11 || (dot != std::string::npos && x.s.size() - dot - 1 < 3 && x.s.size() - dot - 1 > 0)) continue;
 		int i = -1; for (size_t j = 0; j < P.size() && i < 0; j++) if (std::abs(P[j].y - x.ry) < .7 * P[j].h && std::abs(P[j].r - x.r) < 1.3 * P[j].h) i = (int)j;
-		if (i < 0) { if (P.size() > 300) P.erase(std::remove_if(P.begin(), P.end(), [&](Place &p) { return !p.isScore() && t - p.lastSeen > 60; }), P.end()), active = -1; P.push_back({x.r, x.ry, std::max(8., x.h)}); P.back().first = t; i = (int)P.size() - 1; }
+		if (i < 0) { if (P.size() > 300) P.erase(std::remove_if(P.begin(), P.end(), [&](Place &p) { return !p.isScore() && t - p.lastSeen > 60; }), P.end()), active = guess = -1, four.clear(); P.push_back({x.r, x.ry, std::max(8., x.h)}); P.back().first = t; i = (int)P.size() - 1; }
+		int same = 0; if (d.size() > 3) for (auto &o : X) same += o.conf > .6f && std::abs(o.h - x.h) < .35 * x.h && std::hypot(o.r - x.r, o.ry - x.ry) > 3 * x.h && [&] { std::string e; for (char c : o.s) if (isdigit((unsigned char)c)) e += c; return e == d; }();
+		if (same && std::to_string(P[i].cur) != d) continue;                                                     // the high score, shown on every display between games
 		Place &p = P[i]; p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT > 10 && t - endT < 60);                  // the next ball can't score any sooner, and bonus counts use the same spot on some games
-		 if (g < 0 || !p.isScore()) continue;
+		if (g > 0 && i == guess) { active = i; guess = -1; guessed = 0; endedSince = drained = false; score = p.cur; if (onPoints) onPoints(p.cur - p.before, t); continue; }        // guessed right
+		bool ours = false; if (g > 0 && active >= 0 && i != active && p.cur >= 100 && p.up > 1 && p.up > p.down && t - P[active].last > 4) for (int q : layout(t)) ours |= q == i;        // one of this game's displays, even if we missed the drain
+		if (g < 0 || (!p.isScore() && !ours)) continue;
+		if (guess >= 0) { if (i == active && t - guessT < 8) drained = true; guess = -1; turned = true; player = 0; }                                           // guessed wrong, or the bonus wasn't done yet
 		if (i != active) {
 			// Only one player scores at a time, so another number can only take over once the ball has ended
-			bool take = !p.steady(t) || (p.cur % 10 && p.up < 8) ? false : active < 0 || P[active].dips * 4 > P[active].up || (g > 0 && p.up > 2 * P[active].up) || (g > 0 && P[active].up < 8 && p.cur > 4 * P[active].cur) || (g > 0 && endedSince && t - P[active].last > 3 && p.cur > P[active].cur / 200);
-			if (!take) continue; bool turn = active >= 0 && endedSince; active = i; endedSince = false; score = p.cur; player = 0; turned = turn; number(t); turned = false; if (onPoints) onPoints(turn ? p.cur - p.before : g, t); continue;
+			bool take = ours ? true : !p.steady(t) || (p.cur % 10 && p.up < 8) ? false : active < 0 || P[active].dips * 4 > P[active].up || (g > 0 && p.up > 2 * P[active].up) || (g > 0 && P[active].up < 8 && p.cur > 4 * P[active].cur) || (g > 0 && endedSince && t - P[active].last > 3 && p.cur > P[active].cur / 200);
+			if (!take) continue; bool turn = active >= 0 && (endedSince || ours); active = i; endedSince = drained = false; score = p.cur; player = 0; turned |= turn; number(t); turned = false; if (onPoints) onPoints(turn ? p.cur - p.before : g, t); continue;
 		}
-		score = p.cur; number(t); if (g == 0) { if (onEvent) onEvent(p.cur < p.was / 8 ? "newgame" : "lower", t); }      // a new game starts near zero, anything else is a misread or another player on a shared display
+		score = p.cur; number(t); turned = false; if (g == 0) { if (onEvent) { if (p.cur < p.was / 8) top = 0; onEvent(p.cur < p.was / 8 ? "newgame" : "lower", t); } }      // a new game starts near zero, anything else is a misread or another player on a shared display
 		 else if (onPoints) onPoints(g, t);
 	}
+	guessNext(t);
 }
 }

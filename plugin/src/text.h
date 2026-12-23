@@ -22,18 +22,19 @@ private:
 struct Place {
 	double r, y, h; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
 	long long read(long long v, double t, bool ended);                                   // points gained, 0 if it restarted lower, -1 if nothing changed
-	bool steady(double t) const { return t - lastSeen < 12 && seen > .7 * (t - first) && seen > 6; }   // on screen most of the time, not a pop-up
+	bool steady(double t, double part = .7) const { return t - lastSeen < 12 && seen > part * (t - first) && seen > 6; }   // on screen most of the time, not a pop-up
 	bool isScore() const { return up >= 3 && up >= 3 * down && up >= 4 * dips && cur >= 100; }
 };
 class Board {
 public:
 	std::function<void(long long points, double t)> onPoints;
 	std::function<void(const std::string &what, double t)> onEvent;          // "saved", "bonus", "ball", "player", "newgame", "lower"
-	int ball = 0, player = 0; bool turned = false; long long score = -1;
+	int ball = 0, player = 0; bool turned = false; long long score = -1; int count = 0;                // count = players with their own display, as far as we've seen
 	void feed(const std::vector<Text> &x, double t, double px0, double px1, double py0, bool ballEnded);
 	bool tracking() const { return active >= 0; }
 private:
-	void number(double t);
-	std::vector<Place> P; int active = -1, bc = 0, bn = 0, bonusN = 0; double bonusT = -1e9, savedT = -1e9, bonusSeen = -1e9; bool endedSince = false; double endT = -1e9; int numCand = 0, numN = 0;
+	void number(double t); std::vector<int> group(double t, bool loose) const, layout(double t) const; bool layout0(double t) const; void guessNext(double t), told(int player, double t, double within); int biggest(const std::vector<Text> &x, double px0, double px1) const;
+	std::vector<Place> P; int active = -1, bc = 0, bn = 0, bonusN = 0; double bonusT = -1e9, savedT = -1e9, bonusSeen = -1e9; bool endedSince = false; double endT = -1e9; int numCand = 0, numN = 0, guess = -1, guessed = 0, top = 0, said = 0, saidN = 0, toldP = 0, most = 0; double saidT = -1e9;  double guessT = -1e9; bool drained = false;
+	mutable std::vector<int> four;                                            // the last complete 2 x 2 or 1 x 4 set of displays
 };
 }
