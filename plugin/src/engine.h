@@ -69,7 +69,7 @@ private:
 	struct Watch;                                                            // per-flipper up/down reader
 	void regroup(double t);
 	bool visible(double t) const;
-	void link(std::vector<Pt> &d, double f);
+	void link(std::vector<Pt> &d, double f); void extend(const std::vector<Pt> &weak, double f);
 	void judge(double f, bool end);
 	bool passes(const Track &t, std::string &side) const;
 	void chain(std::vector<Arm> &l, std::vector<Arm> &r) const;

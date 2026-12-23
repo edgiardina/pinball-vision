@@ -23,6 +23,6 @@ if (!(Test-Path deps/inno/ISCC.exe)) { throw 'Inno Setup did not unpack' }
 
 foreach ($l in Get-Content data/models.sha256) {
 	$sha, $name = $l -split '\s+'
-	Get-Checked "https://github.com/edgiardina/pinball-vision/releases/download/models-v1/$name" "data/$name" $sha
+	Get-Checked "https://github.com/edgiardina/pinball-vision/releases/download/models-v2/$name" "data/$name" $sha
 }
 Write-Host 'Ready to build'

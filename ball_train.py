@@ -1,4 +1,4 @@
-"""python ball_train.py FOLD|all STEPS. Input is three frames, output a ball-centre heatmap. Folds hold out whole games."""
+"""python ball_train.py FOLD|all STEPS [OUT EXTRA.pkl HELD,CLIPS]. Input is three frames, output a ball-centre heatmap. Folds hold out whole games."""
 import sys, pickle, cv2, time, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from concurrent.futures import ThreadPoolExecutor
 from net import Net
@@ -14,9 +14,10 @@ def peaks(o, thr):
     return R
 if __name__ == "__main__":
     from find import fold_of
-    fold, steps = sys.argv[1], int(sys.argv[2]); torch.manual_seed(0); S, B, REF = 320, 16, 58.; D = pickle.load(open("out/balltrain.pkl", "rb")); fo = fold_of()
-    k = lambda n: "0" if fo(n) == "all" else fo(n); T = {n: o for n, o in D.items() if k(n) != fold}; te = [(n, s) for n, o in D.items() if k(n) == fold for s in o[::4]]; names = sorted(T); del D; cv2.setNumThreads(1)
-    def stack(J): a, b, c = [cv2.imdecode(j, 1) for j in J]; return np.dstack([a[..., ::-1], cv2.cvtColor(b, 6), cv2.cvtColor(c, 6)])
+    fold, steps = sys.argv[1], int(sys.argv[2]); torch.manual_seed(0); S, B, REF = 320, 16, 58.; src = sys.argv[6] if len(sys.argv) > 6 else "out/balltrain.pkl"; D = pickle.load(open(src, "rb")); mm = np.memmap(src[:-4]+".bin", np.uint8, "r") if src.endswith(".idx") else None; fo = fold_of(); OUT = sys.argv[3] if len(sys.argv) > 3 else f"out/ball_{fold}.pt"; held = set(sys.argv[5].split(",")) if len(sys.argv) > 5 else set()
+    if len(sys.argv) > 4 and sys.argv[4] != "-": D.update(pickle.load(open(sys.argv[4], "rb")))
+    k = lambda n: "0" if fo(n) == "all" else fo(n); out_ = lambda n: n in held or (not n.startswith("t2_") and k(n) == fold); T = {n: o for n, o in D.items() if not out_(n)}; te = [(n, s) for n, o in D.items() if out_(n) for s in o[::2 if n in held else 4]]; names = sorted(T); del D; cv2.setNumThreads(1)
+    def stack(J): a, b, c = [cv2.imdecode(j if mm is None else np.array(mm[j[0]:j[0]+j[1]]), 1) for j in J]; return np.dstack([a[..., ::-1], cv2.cvtColor(b, 6), cv2.cvtColor(c, 6)])
     def sample(seed):
         r = np.random.default_rng(seed); o = T[names[r.integers(len(names))]]; J, P, X, L = o[r.integers(len(o))]; im = stack(J); h0, w0 = im.shape[:2]
         s = REF/L*np.exp(r.uniform(-.3, .3)); t = np.radians(r.normal(0, 8)); f = -1 if r.random() < .5 else 1; c = P[r.integers(len(P))]+r.uniform(-S*.4, S*.4, 2)/s if len(P) else r.uniform([0, 0], [w0, h0])
@@ -36,7 +37,7 @@ if __name__ == "__main__":
         p = o[:, 0].float().sigmoid().clamp(1e-5, 1-1e-5); pos = H > .95; l = -(torch.where(pos, (1-p)**2*p.log(), (1-H)**4*p**2*(1-p).log())*I).sum()/pos.sum().clamp(1)
         opt.zero_grad(); l.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(), 5.); opt.step(); sch.step(); run = l.item() if it == 0 else .98*run+.02*l.item()
         if it % 250 == 249: print(f"ball fold {fold} step {it+1} loss {run:.3f} {time.time()-t0:.0f}s", flush=True)
-    net.eval(); torch.save(net.state_dict(), f"out/ball_{fold}.pt"); R = {}
+    net.eval(); torch.save(net.state_dict(), OUT); R = {}
     for i in range(0, len(te), 16):
         q = te[i:i+16]; z = []
         for n, (J, P, X, L) in q: s = REF/L; im = stack(J); im = np.dstack([cv2.resize(im[..., :3], None, fx=s, fy=s), cv2.resize(im[..., 3:], None, fx=s, fy=s)]); u = np.zeros((544, 544, 5), np.uint8); im = im[:544, :544]; u[:im.shape[0], :im.shape[1]] = im; z.append(u)

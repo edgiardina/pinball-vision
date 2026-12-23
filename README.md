@@ -206,6 +206,7 @@ I also make [Pinventory](https://pinventory.app). Pinventory helps you keep trac
 | `plugin/src` | C++ engine, OBS filter and test tools |
 | `plugin/data/overlay.html` | Stats overlay |
 | `net.py`, `train.py`, `ball_train.py` | Training of the flipper and ball models |
+| `fetch*.py`, `t2_*` | Clips, labels, training rounds and tests of the newest ball model |
 | `export_onnx.py` | Export of the models for the plugin |
 | Other Python files | Experiments, labels and check images |
 

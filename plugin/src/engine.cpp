@@ -304,9 +304,10 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 	std::copy_n(pick(t - 2 / 60.), P, &in[3 * P]); std::copy_n(pick(t - 4 / 60.), P, &in[4 * P]);
 	ball->run();
 	std::vector<Pt> d; double sx = (double)bx.w / W, sy = (double)bx.h / H, f = t * 60; const float *o = ball->out.data();
-	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .3f) d.push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
+	std::vector<Pt> weak;
+	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .15f) (o[i] > .3f ? d : weak).push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
 	readFlippers(grays.back().g, t);
-	link(d, f); cropN++; if (!live.empty() && live[0]->q.size() > 5) ballSeen = t;
+	link(d, f); extend(weak, f); cropN++; if (!live.empty() && live[0]->q.size() > 5) ballSeen = t;
 	if (cropN % 6 == 0) judge(f, false);
 	msCrop += (nowMs() - t0 - msCrop) * .05;
 }
@@ -314,6 +315,18 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 void Engine::link(std::vector<Pt> &d, double f) {
 	linkHits(live, tracks, d, f, std::max(left.L, right.L), .4, 3);
 	tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [&](auto &t) { return t->q.back().f < f - 1200; }), tracks.end());
+}
+// The ball often dims for a few frames, e.g. right as it leaves under the apron. Weak hits can continue a path, but never start one.
+void Engine::extend(const std::vector<Pt> &weak, double f) {
+	double L = std::max(left.L, right.L);
+	for (auto &t : live) {
+		auto &q = t->q; if (q.size() < 5 || q.back().f >= f) continue;
+		int run = 0; for (size_t i = q.size(); i-- && q[i].s <= .3;) run++;
+		if (run >= 4) continue;
+		const Pt &a = q.back(), &b = q[q.size() - 3]; double gp = f - a.f, dt = std::max(1., a.f - b.f), vx = (a.x - b.x) / dt, vy = (a.y - b.y) / dt, lim = .25 * L; const Pt *k = nullptr;
+		for (auto &w : weak) { double r = std::hypot(w.x - a.x - vx * gp, w.y - a.y - vy * gp); if (r < lim) { lim = r; k = &w; } }
+		if (k) q.push_back(*k);
+	}
 }
 void linkHits(std::vector<std::shared_ptr<Track>> &live, std::vector<std::shared_ptr<Track>> &tracks, const std::vector<Pt> &d, double f, double L, double reach, size_t back) {
 	std::vector<char> used(d.size());
