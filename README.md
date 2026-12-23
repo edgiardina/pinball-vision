@@ -151,7 +151,7 @@ If your stream shows Matchplay player cards, the plugin can put a gold border ar
 2. Open the filter settings.
 3. Select **Gold border around the card of the player who is up**.
 
-The stats overlay then also shows the name of the player. The cards must show "Player #1", "Player #2" and so on, or be in one column in the order of play. The border does not show if the plugin does not know who is up.
+The stats overlay also shows the name of the player, with or without the border. The cards must show "Player #1", "Player #2" and so on, or be in one column in the order of play. The border does not show if the plugin does not know who is up.
 
 ### Make your own layout
 
