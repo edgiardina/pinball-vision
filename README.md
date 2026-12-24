@@ -151,9 +151,19 @@ Use the check boxes below **Show on the stats overlay** to select the parts of t
 - **Points per flip**
 - **Time on this ball**
 - **Ball saves**
+- **Nudges**: how many times the game moved from a firm nudge
 - **All players**: the score and the drains of each player. This part shows after two players have a turn.
 
 If the overlay needs more space, the plugin increases the height of the **Pinball stats** source.
+
+### Nudges
+
+The plugin counts a nudge when the full game moves approximately 1/14 inch or more in the picture. The limit is higher during a flip, because the flippers also shake the game. The count changes a second or two after the nudge.
+
+- Use a camera on its own stand. If the camera is attached to the game, the plugin cannot see a nudge.
+- The plugin counts all firm movements of the game during a ball. It cannot tell a nudge from a hard hit on a flipper button.
+- The plugin does not count soft nudges.
+- If something moves the camera, that can also count as a nudge.
 
 ### Change the colors, the font and the words
 

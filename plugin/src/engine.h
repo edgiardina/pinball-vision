@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "light.h"
+#include "nudge.h"
 #include "state.h"
 
 namespace pv {
@@ -24,9 +25,9 @@ struct Arm { V2 p, low, high; double L = 0, rest = 0, up = 0, score = 0; int n =
 struct Pt { double f, x, y, s; int idx; };
 struct Spot { double t, x, y; bool low; };                                    // where the ball was, low = seen by the every-frame tracker at the flippers
 struct Track { std::vector<Pt> q; bool judged = false, ball = false; };     // ball = it moved like one, or is where one stopped
-struct Event { std::string type, side; double t = 0; int player = 0; };                          // type: "flip", "drain", "ready", "lost", "over" or "goes on" for the drain at `t`, and "save light" with side "on" or "off"
+struct Event { std::string type, side; double t = 0; int player = 0; };                          // type: "flip", "drain", "ready", "lost", "over" or "goes on" for the drain at `t`, and "save light" with side "on" or "off", and "nudge" with the inches the game moved
 
-struct Tally { int flipsL = 0, flipsR = 0, saves = 0; std::map<std::string, int> drains; long long points = 0; double play = 0; int drainTotal() const; void add(const Tally &o, int sign = 1); };
+struct Tally { int flipsL = 0, flipsR = 0, saves = 0, nudges = 0; std::map<std::string, int> drains; long long points = 0; double play = 0; int drainTotal() const; void add(const Tally &o, int sign = 1); };
 struct Stats {
 	Tally ballT, game, all; std::map<int, Tally> players;                     // everything is always counted, "show" only picks what the overlay gets
 	int lastBallFlips = 0, flippers = 0, player = 1, ball = 0; long long score = -1;
@@ -65,8 +66,9 @@ public:
 	std::function<void(const std::string &)> onHeat;                         // picture and heat grid of a ball as JSON, soon after its drain. Called from feedScreen
 	std::atomic<bool> heatOn{false};                                         // off = no work for the heatmap at all
 	double msField() const;
-	double msCrop = 0, msWide = 0, msText = 0;                                           // running averages
+	double msCrop = 0, msWide = 0, msText = 0, msNudge = 0;                                           // running averages
 	std::string device;
+	Nudge nudge; std::deque<double> nudgeTimes;
 	GameState state; SaveLight light, tint; bool lightOn = false; int shownPlayer = 0, shownBall = 0, lightGen = -1;
 
 private:

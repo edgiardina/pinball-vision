@@ -55,7 +55,7 @@ struct Filter {
 // What the stats overlay can show. The first ones are on unless someone turns them off
 struct Part { const char *key, *label; bool on; int height; };
 static const Part PARTS[] = {{"score", "Score", true, 0}, {"ppm", "Points per minute", true, 0}, {"flips", "Flips", true, 0}, {"drains", "Drains", true, 0}, {"last", "Last drain", true, 0},
-	{"ppf", "Points per flip", false, 28}, {"time", "Time on this ball", false, 28}, {"saves", "Ball saves", false, 28}, {"players", "All players", false, 190}};
+	{"ppf", "Points per flip", false, 28}, {"time", "Time on this ball", false, 28}, {"saves", "Ball saves", false, 28}, {"nudges", "Nudges", false, 28}, {"players", "All players", false, 190}};
 // The Appearance settings, for the pages as JSON and for the replay as they are. Pages only get what was changed
 static void readLook(Filter *f, obs_data_t *s) {
 	pv::Look k, d; obs_data_t *o = obs_data_create();
