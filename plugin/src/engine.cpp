@@ -495,7 +495,7 @@ void Engine::newBall(double since) {
 // Whole screen, 1920x1080, about twice a second. Safe to call from another thread than the other feeds.
 void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 	if (!reader) { reader = std::make_unique<TextReader>(dir, gpu); board = std::make_unique<Board>(); cards = std::make_unique<Cards>(); }
-	auto x = reader->read(px, stride); msText = reader->ms; std::lock_guard<std::recursive_mutex> g(smx);
+	Box pf = box(); auto x = reader->read(px, stride, pf.w ? pf.x : 0, pf.w ? pf.x + pf.w : 0); msText = reader->ms; std::lock_guard<std::recursive_mutex> g(smx);
 	board->onPoints = [&](long long p, double) { std::lock_guard<std::mutex> l(mx); st.score = board->score; if (t - ballMaybe >= 5) return;
 		ballSeen = std::max((double)ballSeen, t); st.each([&](Tally &a) { a.points += p; }); };      // the score went up, so there's a ball in play even if we can't see it
 	board->onEvent = [&](const std::string &w, double at) {
