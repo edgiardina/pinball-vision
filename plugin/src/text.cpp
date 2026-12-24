@@ -101,15 +101,17 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 	}
 	// Reels can be too small for the look at the whole picture, so also look closer at one part at a time. Often at first, then now and then.
 	// Once there are some, look closely around those: the game's other reels are nearby
-	findReels(R, skip0, skip1); int most = 0; double rx = 0, ry = 0; for (auto &r : reels) if (r.good > 3 && r.good > .5 * r.tries && r.moved > 1 && r.n > most) {      // art that looks like a row of digits doesn't read well for long
-		 most = r.n; rx = r.x + r.dx * (r.n - 1) / 2; ry = r.y; }
+	findReels(R, skip0, skip1); int most = 0, best = 0; double rx = 0, ry = 0;
+	for (auto &r : reels) if (r.good > 3 && r.good > .5 * r.tries) {      // art that looks like a row of digits doesn't read well for long
+		if (r.moved > 1) most = std::max(most, r.n); if (r.good > best) { best = r.good; rx = r.x + r.dx * (r.n - 1) / 2; ry = r.y; }
+	}
 	auto closer = [&](double x, double y) {
 		std::vector<Quad> q2; findText(px, stride, x, y, 2, q2); std::vector<Text> z;
 		for (auto &q : q2) { if (q.hw > 6 * q.hh || q.hh > 30 || (q.cx > skip0 && q.cx < skip1)) continue; Text t; t.h = 2 * q.hh; t.y = q.cy; t.x0 = q.cx - q.hw * q.ux; t.x1 = q.cx + q.hw * q.ux; t.r = t.x1; t.ry = q.cy + q.hw * q.uy; t.s = readBox(px, stride, q, t.conf); z.push_back(t); }
 		findReels(z, skip0, skip1);
 	};
-	if (most) {
-		if (closeN < 24 ? looks % 2 == 0 : looks % 60 == 0) { int k = closeN++ % 4; closer(std::clamp(rx - 480 + (k & 1 ? 300 : -300), 0., 960.), std::clamp(ry - 270 + (k & 2 ? 160 : -160), 0., 540.)); }
+	if (best) {
+		if (closeN < 40 ? looks % 2 == 0 : looks % 60 == 0) { int k = closeN++ % 4; closer(std::clamp(rx - 480 + (k & 1 ? 300 : -300), 0., 960.), std::clamp(ry - 270 + (k & 2 ? 160 : -160), 0., 540.)); }
 	} else if (looks % (looks < 120 ? 2 : 10) == 0)
 		for (int i = 0; i < 9; i++) { double x = tile % 3 * 480., y = tile / 3 * 270.; tile = (tile + 1) % 9; if (x + 100 > skip0 && x + 860 < skip1) continue; closer(x, y); break; }
 	auto right = [&](const Text &t, int n) { return t.conf > .75f && (int)t.s.size() == n && t.s.find_first_not_of("0123456789") == std::string::npos; };       // a reel that's turning gives a wrong count or a low score
@@ -245,7 +247,8 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 		if (i < 0) { if (P.size() > 300) P.erase(std::remove_if(P.begin(), P.end(), [&](Place &p) { return !p.isScore() && t - p.lastSeen > 60; }), P.end()), active = guess = -1, four.clear(); P.push_back({x.r, x.ry, std::max(8., x.h), x.reel}); P.back().first = t; i = (int)P.size() - 1; }
 		int same = 0; if (d.size() > 3) for (auto &o : X) same += o.conf > .6f && std::abs(o.h - x.h) < .35 * x.h && std::hypot(o.r - x.r, o.ry - x.ry) > 3 * x.h && [&] { std::string e; for (char c : o.s) if (isdigit((unsigned char)c)) e += c; return e == d; }();
 		if (same && std::to_string(P[i].cur) != d) continue;                                                     // the high score, shown on every display between games
-		Place &p = P[i]; p.reel |= x.reel; p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT > 10 && t - endT < 60);                  // the next ball can't score any sooner, and bonus counts use the same spot on some games
+		Place &p = P[i]; p.reel |= x.reel;
+		if (x.reel) { int was = p.len; p.len = (int)d.size(); if (was && was != p.len) { p.cur = std::stoll(d); p.last = p.lastSeen = t; if (i == active) score = p.cur; continue; } }      // found another reel of the same score, nobody scored that p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT > 10 && t - endT < 60);                  // the next ball can't score any sooner, and bonus counts use the same spot on some games
 		if (g > 0 && i == guess) { active = i; guess = -1; guessed = 0; endedSince = drained = false; score = p.cur; if (onPoints) onPoints(p.cur - p.before, t); continue; }        // guessed right
 		bool ours = false; if (g > 0 && active >= 0 && i != active && p.cur >= 100 && p.up > 1 && p.up > p.down && t - P[active].last > 4) for (int q : layout(t)) ours |= q == i;        // one of this game's displays, even if we missed the drain
 		if (g < 0 || (!p.isScore() && !ours) || (!p.reel && active >= 0 && P[active].reel)) continue;                 // once a game's reels are found, no other number is the score
