@@ -12,7 +12,7 @@ public:
 	static constexpr int GW = 14, GH = 23, N = 40;                           // a grid of cells L/12 wide, N pictures at 20 a second
 	static constexpr double TOP = -.25;                                      // where the grid starts, from the pivots. The light is level with them on some games
 	bool flashing() const { return on; }
-	double last = -1e9;                                                      // when it was last seen blinking
+	double last = -1e9, since = -1e9;                                        // when it was last seen blinking, and when that started
 	double x = 0, y = 0, hz = 0;                                             // where, in flipper lengths from the middle between the pivots
 
 	void reset() { n = 0; run = 0; on = false; next = -1e9; }
@@ -33,7 +33,7 @@ public:
 			if (h != lit) { lit = h; last = t; } else if (t - last > .5) { on = false; run = 0; }
 			if (on && n % 5 == 0) { bool l = lit; float a = lo, b = hi; bad = steady() ? 0 : bad + 1; lit = l; lo = a; hi = b; if (bad >= 4) { on = false; run = 0; } }
 		} else if (n >= N && n % 5 == 0) {
-			if (!look() || !steady()) run = 0; else if (++run >= 2) { on = true; last = t; bad = 0; }
+			if (!look() || !steady()) run = 0; else if (++run >= 2) { on = true; last = since = t; bad = 0; }
 		}
 	}
 private:

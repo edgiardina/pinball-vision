@@ -141,7 +141,7 @@ Engine::Engine(const std::wstring &d, bool g) : dir(d), gpu(g) {
 	wide = std::make_unique<Net>(dir + L"\\flippers.onnx", 3, 544, 960, gpu);
 	heat = std::make_unique<Heat>(dir, gpu);
 	device = wide->onGpu ? "GPU" : "CPU";
-	state.onChange = [this](GameState::Phase p, double t) { if (p == GameState::Over) emit("over", "", t); else if (p == GameState::Playing) emit("goes on", "", t); };
+	state.onChange = [this](GameState::Phase p, double t) { if (p == GameState::Over) { unsave(t); emit("over", "", t); } else if (p == GameState::Playing) emit("goes on", "", t); };
 }
 Engine::~Engine() = default;
 Box Engine::box() const { std::lock_guard<std::mutex> l(mx); return bx; }
@@ -153,7 +153,7 @@ void Engine::feedField(const uint8_t *px, int stride, double t, int gen) { heat-
 double Engine::msField() const { return heat->ms; }
 Stats Engine::stats() const { std::lock_guard<std::mutex> l(mx); return st; }
 std::vector<Arm> Engine::arms() const { std::lock_guard<std::mutex> l(mx); return cur; }
-void Engine::reset() { std::lock_guard<std::mutex> l(mx); Stats n; n.ready = st.ready; n.flippers = st.flippers; n.score = st.score; n.player = st.player; n.ball = st.ball; n.names = st.names; n.scores = st.scores; st = n; }
+void Engine::reset() { std::lock_guard<std::mutex> l(mx); Stats n; n.ready = st.ready; n.flippers = st.flippers; n.score = st.score; n.player = st.player; n.ball = st.ball; n.names = st.names; n.scores = st.scores; st = n; lit.t = -1e9; }
 Box Engine::upCard() const { std::lock_guard<std::mutex> l(mx); auto i = cardAt.find(st.player); return playerKnown && screens > 1 && cardAt.size() > 1 && i != cardAt.end() ? i->second : Box(); }
 void Engine::emit(const std::string &type, const std::string &side, double t, int player) { if (onEvent) onEvent({type, side, t, player}); }
 
@@ -322,11 +322,14 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .15f) (o[i] > .3f ? d : weak).push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
 	readFlippers(grays.back().g, t);
 	{
-		bool was = light.flashing(); if (gen != lightGen) { light.reset(); lightGen = gen; }
-		double cx = ((left.p.x + right.p.x) / 2 - bx.x) / sx, cy = ((left.p.y + right.p.y) / 2 - bx.y) / sy;
-		light.feed([&](int x, int y) { size_t i = (size_t)y * W + x; return std::max({in[i], in[i + P], in[i + 2 * P]}); }, W, H, cx, cy, std::max(left.L, right.L) / sx, t);
-		if (light.flashing()) state.saveLight(light.last);
-		if (light.flashing() != was) emit("save light", was ? "off" : "on", t);
+		if (gen != lightGen) { light.reset(); tint.reset(); lightGen = gen; }
+		double cx = ((left.p.x + right.p.x) / 2 - bx.x) / sx, cy = ((left.p.y + right.p.y) / 2 - bx.y) / sy, l = std::max(left.L, right.L) / sx;
+		light.feed([&](int x, int y) { size_t i = (size_t)y * W + x; return std::max({in[i], in[i + P], in[i + 2 * P]}); }, W, H, cx, cy, l, t);
+		// In an overexposed picture the lamp is as bright off as on, only its color changes. Short color flickers are common, so wait a second
+		tint.feed([&](int x, int y) { size_t i = (size_t)y * W + x; return std::max({in[i], in[i + P], in[i + 2 * P]}) - std::min({in[i], in[i + P], in[i + 2 * P]}); }, W, H, cx, cy, l, t);
+		bool a = light.flashing(), b = tint.flashing() && tint.last - tint.since >= 1, was = lightOn; lightOn = a || b;
+		if (lightOn) state.saveLight(std::max(a ? light.last : -1e9, b ? tint.last : -1e9));
+		if (lightOn != was) emit("save light", was ? "off" : "on", t);
 	}
 	link(d, f); extend(weak, f); cropN++; if (inPlay(f)) { ballSeen = t; state.ball(t); } if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
 	if (cropN % 6 == 0) { judge(f, false); state.tick(t); }
@@ -450,15 +453,28 @@ void Engine::judge(double f, bool end) {
 		if (wait) break;
 		pending.pop_front();
 		bool saved = false; { std::lock_guard<std::mutex> l(mx); for (double q : saves) saved |= q > c.f / 60 - 3 && q < c.f / 60 + 6; }              // the game's own screen says it gave the ball back
+		bool back = !saved && state.saves(c.f / 60, f / 60);
 		{
-			std::lock_guard<std::mutex> l(mx);
-			if (saved) st.each([](Tally &a) { a.saves++; });
+			std::lock_guard<std::mutex> l(mx); if (back) { lit.t = c.f / 60; lit.side = c.side; lit.player = st.player; }
+			if (saved || back) st.each([](Tally &a) { a.saves++; });
 			else { st.each([&](Tally &a) { a.drains[c.side]++; }); st.lastDrain = c.side; drainTimes.push_back(c.f / 60); if (drainTimes.size() > 50) drainTimes.pop_front(); }
 		}
-		emit(saved ? "saved" : "drain", c.side, c.f / 60, stats().player);
+		emit(saved || back ? "saved" : "drain", c.side, c.f / 60, stats().player);
 		if (saved) state.saved(c.f / 60); else state.drain(c.f / 60, f / 60, false);
-		if (!saved) { int p, b; { std::lock_guard<std::mutex> l(mx); p = st.player; b = st.ball; } heat->drain(c.f / 60, c.side, p, b); ended = true; if (!screenKnown) { endAt = c.f / 60; newBall(c.f / 60); } }
+		if (back) ended = true;                                                  // the score reader still has to look for a new player, in case the light was wrong
+		else if (!saved) { int p, b; { std::lock_guard<std::mutex> l(mx); p = st.player; b = st.ball; } heat->drain(c.f / 60, c.side, p, b); ended = true; if (!screenKnown) { endAt = c.f / 60; newBall(c.f / 60); } }
 	}
+}
+// The light was on when this ball drained, but the display says the ball is over after all. So it was a drain.
+void Engine::unsave(double t) {
+	std::string side; int p, b;
+	{
+		std::lock_guard<std::mutex> l(mx); if (lit.t != t) return; lit.t = -1e9; side = lit.side; p = lit.player; b = st.ball;
+		auto fix = [&](Tally &a) { if (a.saves > 0) a.saves--; a.drains[side]++; };
+		fix(st.players[p]); fix(st.game); fix(st.all); if (endAt < t) fix(st.ballT);
+		st.lastDrain = side; drainTimes.push_back(t); if (drainTimes.size() > 50) drainTimes.pop_front();
+	}
+	emit("drain", side, t, p); heat->drain(t, side, p, b); if (!screenKnown && endAt < t) { endAt = t; newBall(t); }
 }
 // The next ball starts: flips after `since` already belong to it
 void Engine::newBall(double since) {
@@ -482,7 +498,7 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 		if (w == "ball") sign = shownBall && board->ball != shownBall;
 		if (board->player) shownPlayer = board->player;
 		if (board->ball) shownBall = board->ball;
-		if (sign) state.display(at);
+		if (sign) { state.display(at); bool wait; { std::lock_guard<std::mutex> l(mx); wait = lit.t > at - 12; } if (wait) state.tick(at); }      // settle that ball before its stats could go to the next player
 		if (w == "saved") { std::lock_guard<std::mutex> l(mx); saves.push_back(at); if (saves.size() > 20) saves.pop_front(); return; }
 		if (w == "bonus") { screenKnown = true; board->ball = 0; bonusAt = at; endAt = at; newBall(at); std::lock_guard<std::mutex> l(mx); auto i = ballOf.find(st.player); if (i != ballOf.end() && i->second < 5) st.ball = ++i->second; }
 		else if (w == "ball") {

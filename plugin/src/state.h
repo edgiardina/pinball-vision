@@ -18,6 +18,8 @@ public:
 	void display(double t) { note(signs, t); }                              // bonus, next ball, next player
 	void saveText(double t) { note(backs, t); }                             // the display says something about a save
 	void saveLight(double t) { note(lights, t); }                           // the ball save light blinks
+	// The light says the ball that drained at `t` comes back, and the display doesn't say otherwise so far
+	bool saves(double t, double now) const { std::lock_guard<std::mutex> l(mx); return any(lights, t - GRACE, t + .5) && !any(signs, t + .5, now); }
 	void flip(double t) { note(flips, t); }
 	void ball(double t) { note(balls, t); std::lock_guard<std::mutex> l(mx); if (p != Drained && !(p == Over && t < at + 1)) p = Playing; }
 	void tick(double now) {

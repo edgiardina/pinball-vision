@@ -187,6 +187,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 ## What to expect
 
 - A drain shows approximately 4 seconds after the ball is gone. This delay prevents false drains.
+- If the ball save light flashes when the ball drains, the ball counts as a save and not as a drain. If the game then shows that the ball is over, the plugin changes the save to a drain.
 - The score shows after it increases a few times. This frequently takes 10 to 40 seconds.
 - On games with four score displays, a change of player shows a few seconds after the drain. If the plugin does not see the drain, the change shows after the new player scores.
 - On games with one display, a change of player shows when the game shows all the scores. This can take 10 to 20 seconds.

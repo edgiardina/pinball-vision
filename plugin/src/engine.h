@@ -66,7 +66,7 @@ public:
 	double msField() const;
 	double msCrop = 0, msWide = 0, msText = 0;                                           // running averages
 	std::string device;
-	GameState state; SaveLight light; int shownPlayer = 0, shownBall = 0, lightGen = -1;
+	GameState state; SaveLight light, tint; bool lightOn = false; int shownPlayer = 0, shownBall = 0, lightGen = -1;
 
 private:
 	struct Watch;                                                            // per-flipper up/down reader
@@ -81,6 +81,7 @@ private:
 	void teachFlippers(const std::vector<Hit> &h, double t);
 	void flip(int side, double t);
 	void newBall(double since);
+	void unsave(double t);
 	bool playing(double t) const;
 	void emit(const std::string &type, const std::string &side, double t, int player = 0);
 
@@ -108,6 +109,7 @@ private:
 	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
 	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}, ballMaybe{-1e9};   // maybe = something ball-like, which can be a lamp
 	 std::atomic<double> endAt{-1e9}; double bonusAt = -1, lastScreen = -1, readyAt = -1; bool playerKnown = false;
+	struct { double t = -1e9; std::string side; int player = 0; } lit;        // the last ball we counted as saved because of the light
 	std::deque<double> recent[2];                                            // recent flip times, left and right
 };
 }
