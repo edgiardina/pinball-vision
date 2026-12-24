@@ -121,6 +121,7 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 			Reels a = r; a.n++; if (!side) { a.x -= a.dx; a.y -= a.dy; } Text e = readReels(px, stride, a); r.looked[side]++; if (!right(e, a.n) || e.conf < .93f) continue;
 			// Next to the reels there's often the 1 of "1UP". It never changes, and it can only be 1 to 4
 			r.more[side]++; r.digits[side] |= 1 << ((side ? e.s.back() : e.s[0]) - '0'); int m = r.digits[side]; bool label = !(m & ~0x1e) && !(m & (m - 1));
+			for (auto &o : reels) if (&o != &r && o.good > 5 && o.good > .5 * o.tries && o.n == a.n && std::abs(o.x - a.x) < .6 * a.dx && std::abs(o.dx - a.dx) < .15 * a.dx) label = false;      // the player above or below has a reel there too
 			if (r.more[side] > 7 && r.more[side] > .6 * r.looked[side] && !label) { a.tries = a.good = a.moved = 0; for (int k = 0; k < 2; k++) a.more[k] = a.looked[k] = a.digits[k] = 0; a.was.clear(); r = a; break; }
 		}
 		Text t = readReels(px, stride, r); double y0 = std::min(t.y, t.ry) - r.h; R.erase(std::remove_if(R.begin(), R.end(), [&](Text &q) { double c = (q.x0 + q.x1) / 2; return !q.reel && c > t.x0 && c < t.x1 && q.y > y0 && q.y < y0 + 2 * r.h + std::abs(r.dy) * r.n; }), R.end());
