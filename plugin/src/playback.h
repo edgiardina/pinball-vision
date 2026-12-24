@@ -7,6 +7,9 @@ namespace pv {
 struct Look { uint32_t accent = 0xff2b47e8, back = 0xff1c1714, text = 0xffe6f1f5; std::string font, title, left, center, right; };
 void setReplayLook(const Look &l);
 void registerReplaySource();
+// The same picture drawn by a filter on top of its own video, so nobody has to add the source
+struct Source; Source *newReplayView(); void freeReplayView(Source *s);
+void drawReplayView(Source *s, double w, double h);                          // inside the filter's render, fitted in w x h
 void playReplay(std::shared_ptr<Replay> r);                                  // null stops it
 bool replayPlaying();
 // Draws the live trail over the video, inside a filter's render. now and the times in `lines` are seconds, k is 1920x1080 pixels per source pixel.

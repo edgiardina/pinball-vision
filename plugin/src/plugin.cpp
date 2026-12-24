@@ -45,7 +45,8 @@ struct Filter {
 	std::unique_ptr<pv::Event> drained; std::atomic<bool> replayOn{false}, autoReplay{false}; std::atomic<int> after{0}; std::mutex autoMx; double drainAt = -1, overAt = -2, wentOn = -4, replayAt = -3, heatAt = -3; std::string autoHeat; std::atomic<uint64_t> tapeDropped{0}; std::atomic<double> msTape{0};   // after: 0 nothing, 1 replay, 2 heatmap
 	std::atomic<int> show{2}; std::atomic<unsigned> parts{0}; std::atomic<bool> gold{false}; pv::Box card; double cardSince = 0;
 	std::thread th; std::mutex mx; std::condition_variable cv; std::deque<Frame> q; bool stop = false;
-	std::atomic<bool> wantReset{false}, ok{false}, heatInView{false}, heatRefused{false};   // a heatmap inside the watched scene would hide the game from us
+	std::atomic<bool> wantReset{false}, ok{false}, heatInView{false};      // a heatmap or replay source inside the watched scene would hide the game from us
+	std::atomic<bool> wantReplay{false}, wantHeat{false}, ownReplay{false}, ownHeat{false}; pv::Source *view = nullptr; obs_source_t *page = nullptr;   // own = this filter draws it. page with boxMx locked
 	std::atomic<uint64_t> dropped{0}, seen{0};
 	std::atomic<int> rank{0}; std::atomic<uint64_t> alive{0}; std::atomic<bool> leads{false}; uint64_t twins = 0, ahead = 0;                        // see lead()
 	std::vector<std::vector<pv::Spot>> trail; double trailL = 0; std::atomic<double> trailAge{0};   // the live trail, with boxMx locked
@@ -65,6 +66,9 @@ static void readLook(Filter *f, obs_data_t *s) {
 	int a = (int)obs_data_get_int(s, "look_opacity"); if (a != 91) obs_data_set_int(o, "opacity", a);
 	text("look_font", "font", k.font); text("look_left", "left", k.left); text("look_center", "center", k.center); text("look_right", "right", k.right); text("look_title", "replay_title", k.title);
 	{ std::lock_guard<std::mutex> l(f->boxMx); f->look = obs_data_get_json(o); f->replayLook = k; } obs_data_release(o);
+}
+static void readShows(Filter *f, obs_data_t *s) {      // something that plays by itself after a drain is on, box or no box
+	int a = (int)obs_data_get_int(s, "after"); f->after = a; f->wantReplay = obs_data_get_bool(s, "own_replay") || a == 1; f->wantHeat = obs_data_get_bool(s, "own_heatmap") || a == 2;
 }
 static unsigned readParts(obs_data_t *s) { unsigned m = 0, bit = 1; for (auto &p : PARTS) { if (obs_data_get_bool(s, (std::string("part_") + p.key).c_str())) m |= bit; bit <<= 1; } return m; }
 
@@ -100,13 +104,27 @@ static bool sees(Filter *f, obs_source_t *src) {
 	struct Ctx { obs_source_t *src; bool found; } c{src, false}; obs_source_t *parent = obs_filter_get_parent(f->self); if (!parent || parent == src) return parent != nullptr;
 	obs_source_enum_full_tree(parent, [](obs_source_t *, obs_source_t *child, void *p) { auto c = (Ctx *)p; if (child == c->src) c->found = true; }, &c); return c.found;
 }
+static void tell(obs_source_t *browser, const char *event, const std::string &json) {
+	calldata_t cd; calldata_init(&cd); calldata_set_string(&cd, "eventName", event); calldata_set_string(&cd, "jsonString", json.c_str());
+	proc_handler_call(obs_source_get_proc_handler(browser), "javascript_event", &cd); calldata_free(&cd);
+}
+static obs_source_t *ownPage(Filter *f) { std::lock_guard<std::mutex> l(f->boxMx); return f->page ? obs_source_get_ref(f->page) : nullptr; }
+// The heatmap page that the filter draws itself. It's a private browser source, so it isn't in anyone's source list
+static void setPage(Filter *f, bool on) {
+	if (on == !!f->page) return; obs_source_t *b = nullptr;
+	if (on) {
+		char *file = obs_module_file("heatmap.html"), *full = file ? os_get_abs_path_ptr(file) : nullptr; obs_data_t *s = obs_data_create(); obs_data_set_bool(s, "is_local_file", true); obs_data_set_string(s, "local_file", full ? full : file ? file : ""); obs_data_set_int(s, "width", 1920); obs_data_set_int(s, "height", 1080);
+		b = obs_source_create_private("browser_source", "Pinball Vision heatmap", s); obs_data_release(s); bfree(full); bfree(file); if (!b) return; obs_source_inc_showing(b);
+	}
+	{ std::lock_guard<std::mutex> l(f->boxMx); std::swap(b, f->page); } if (b) { obs_source_dec_showing(b); obs_source_release(b); }
+}
 // Returns true if one of the browser sources is a heatmap page we can use, going by its file name
 static bool publish(Filter *f, const std::string &json, const char *event = "pinballStats") {
-	struct Ctx { Filter *f; const std::string *json; const char *event; bool heat, inView, replay; } c{f, &json, event, false, false, false};
+	struct Ctx { Filter *f; const std::string *json; const char *event; bool heat, inView, replay, heatUp, replayUp, replayInView; } c{f, &json, event};      // up = on screen right now
 	obs_enum_sources([](void *p, obs_source_t *src) {
 		auto c = (Ctx *)p; const char *id = obs_source_get_unversioned_id(src), *name = obs_source_get_name(src);
 		if (!id || !name) return true;
-		if (!strcmp(id, "pinball_vision_replay")) { if (sees(c->f, src)) c->inView = true; else c->replay = true; }
+		if (!strcmp(id, "pinball_vision_replay")) { if (sees(c->f, src)) c->inView = c->replayInView = true; else { c->replay = true; c->replayUp |= obs_source_showing(src); } }
 		else if (!strcmp(id, "browser_source")) {
 			obs_data_t *set = obs_source_get_settings(src); std::string page = obs_data_get_string(set, obs_data_get_bool(set, "is_local_file") ? "local_file" : "url"); obs_data_release(set);
 			if (!strcmp(c->event, "pinballStats") && page.find("overlay.html", page.find_last_of("/\\") + 1) != std::string::npos) {      // make room for the extra lines
@@ -115,9 +133,7 @@ static bool publish(Filter *f, const std::string &json, const char *event = "pin
 			}
 			bool heat = page.find("heatmap", page.find_last_of("/\\") + 1) != std::string::npos;      // not the folder, npos + 1 is 0
 			if (heat && sees(c->f, src)) { c->inView = true; return true; }
-			c->heat |= heat;
-			calldata_t cd; calldata_init(&cd); calldata_set_string(&cd, "eventName", c->event); calldata_set_string(&cd, "jsonString", c->json->c_str());
-			proc_handler_call(obs_source_get_proc_handler(src), "javascript_event", &cd); calldata_free(&cd);
+			c->heat |= heat; c->heatUp |= heat && obs_source_showing(src); tell(src, c->event, *c->json);
 		} else if (!strcmp(c->event, "pinballStats") && !strncmp(name, "pinball.", 8) && !strncmp(id, "text_", 5)) {      // a text source named e.g. "pinball.flips_left" shows that number
 			obs_data_t *d = obs_data_create_from_json(c->json->c_str()); obs_data_item_t *i = obs_data_item_byname(d, name + 8);
 			if (i) {
@@ -131,7 +147,10 @@ static bool publish(Filter *f, const std::string &json, const char *event = "pin
 		return true;
 	}, &c);
 	if (f->heatInView.exchange(c.inView) != c.inView) obs_source_update_properties(f->self);
-	f->replayOn = c.replay; return c.heat;
+	// A source that's already on screen shows it, so don't draw a second one
+	f->ownReplay = f->wantReplay && !c.replayUp && !c.replayInView; f->ownHeat = f->wantHeat && !c.heatUp;
+	if (auto p = ownPage(f)) { if (f->ownHeat || strcmp(event, "pinballHeatmap")) tell(p, event, json); obs_source_release(p); }
+	f->replayOn = c.replay || f->ownReplay; return c.heat || f->wantHeat;
 }
 
 // ---- The replay ----
@@ -233,7 +252,7 @@ static void work(Filter *f) {
 		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); { pv::Box c = f->gold ? e->upCard() : pv::Box(); if (std::abs(c.x - f->card.x) > 8 || std::abs(c.y - f->card.y) > 8 || !c.w != !f->card.w) f->cardSince = fr.t; else if (c.w) c = std::abs(c.w - f->card.w) + std::abs(c.h - f->card.h) < 12 ? f->card : c; f->card = c; } f->fieldBox = e->fieldBox(); f->wholeBox = f->replayOn ? e->wholeBox() : pv::Box(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
 		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) {
 			if (lead(f, (s.ready ? 2 : 0) + (s.score >= 0 ? 1 : 0))) {
-				{ std::lock_guard<std::mutex> l(f->boxMx); pv::setReplayLook(f->replayLook); } bool heat = publish(f, j); heatWanted = heat || f->replayOn; } else heatWanted = f->replayOn = false;
+				{ std::lock_guard<std::mutex> l(f->boxMx); pv::setReplayLook(f->replayLook); } bool heat = publish(f, j); heatWanted = heat || f->replayOn; setPage(f, f->ownHeat); } else { heatWanted = f->replayOn = f->ownReplay = f->ownHeat = false; setPage(f, false); }
 			last = j; lastSend = fr.t;
 		}   // resend now and then for overlays that just loaded
 		bool trail = trailOn && f->leads; e->heatOn = heatWanted || trail;          // the trail needs the upper playfield too
@@ -285,6 +304,14 @@ static void drawLive(Filter *f, obs_source_t *target) {
 	uint32_t w = obs_source_get_base_width(target), h = obs_source_get_base_height(target); if (!w || !h) return;
 	double age = pv::drawTrail(l, (obs_get_video_frame_time() - f->t0) / 1e9, L, std::min(1920. / w, 1080. / h), c); if (age >= 0 && age < .12) f->trailAge = f->trailAge + (age - f->trailAge) * .02;
 }
+// The replay and the heatmap, over everything else
+static void drawShows(Filter *f, obs_source_t *target) {
+	uint32_t w = obs_source_get_base_width(target), h = obs_source_get_base_height(target); if (!w || !h) return;
+	if (f->ownHeat) if (auto p = ownPage(f)) {
+		float k = std::min(w / 1920.f, h / 1080.f); gs_matrix_push(); gs_matrix_translate3f((w - 1920 * k) / 2, (h - 1080 * k) / 2, 0); gs_matrix_scale3f(k, k, 1); obs_source_video_render(p); gs_matrix_pop(); obs_source_release(p);
+	}
+	if (f->ownReplay && pv::replayPlaying()) pv::drawReplayView(f->view, w, h);
+}
 static void render(void *d, gs_effect_t *) {
 	auto f = (Filter *)d; obs_source_t *target = obs_filter_get_target(f->self);
 	if (f->fresh && f->ok && target) {
@@ -300,7 +327,7 @@ static void render(void *d, gs_effect_t *) {
 			gs_set_linear_srgb(srgb);
 		}
 	}
-	obs_source_skip_video_filter(f->self); if (trailOn && f->leads && target) drawLive(f, target); if (f->gold && target) drawCard(f, target);
+	obs_source_skip_video_filter(f->self); if (trailOn && f->leads && target) drawLive(f, target); if (f->gold && target) drawCard(f, target); if (target) drawShows(f, target);
 }
 
 // ---- Settings: nothing needs configuring ----
@@ -341,34 +368,23 @@ static void lookProps(obs_properties_t *p) {
 	obs_properties_add_button(g, "look_copy", "Save a copy of the stats overlay to customize", copyOverlay);
 	obs_properties_add_group(p, "look", "Appearance", OBS_GROUP_NORMAL, g);
 }
-// Both cover the whole scene, so they can't be in the one this filter watches
-static bool refused(Filter *f) {
-	 obs_source_t *cur = obs_frontend_get_current_scene(); bool bad = cur && sees(f, cur); obs_source_release(cur);
-	if (f->heatRefused.exchange(bad) != bad) obs_source_update_properties(f->self);
-	return bad;
-}
-static bool addHeatmap(obs_properties_t *, obs_property_t *, void *d) { return refused((Filter *)d) ? false : addPage("heatmap.html", "Pinball heatmap", 1920, 1080); }
-static bool addReplay(obs_properties_t *, obs_property_t *, void *d) {
-	if (refused((Filter *)d)) return false; obs_source_t *cur = obs_frontend_get_current_scene(); obs_scene_t *scene = obs_scene_from_source(cur);
-	if (scene) { obs_source_t *b = obs_source_create("pinball_vision_replay", "Pinball replay", nullptr, nullptr); if (b) { obs_scene_add(scene, b); obs_source_release(b); } }
-	obs_source_release(cur); return false;
-}
 static obs_properties_t *props(void *d) {
 	auto f = (Filter *)d; auto p = obs_properties_create(); std::string s; { std::lock_guard<std::mutex> l(f->boxMx); s = f->status; }
 	obs_properties_add_text(p, "status", s.c_str(), OBS_TEXT_INFO); obs_properties_add_button(p, "overlay", "Add the stats overlay to this scene", addOverlay);
-	obs_properties_add_button(p, "heatmap", "Add the ball heatmap to this scene", addHeatmap);
-	obs_properties_add_button(p, "replay", "Add the drain replay to this scene", addReplay);
 	std::string twins; { std::lock_guard<std::mutex> l(allMx); for (auto x : all) if (x != f && active(x)) twins += (twins.empty() ? "" : ", ") + sourceName(x); }
 	if (!twins.empty()) {
 		auto w = obs_properties_add_text(p, "twin_warning", ("Pinball Vision is also on: " + twins + ". Keep it only on the scene that shows the playfield and the score, and remove the others. Each one uses the graphics card, and the overlay can show only one of them.").c_str(), OBS_TEXT_INFO);
 		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
 	}
-	if (f->heatRefused || f->heatInView) {
-		auto w = obs_properties_add_text(p, "heat_warning", "The heatmap and the replay can't be in the scene that this filter watches, because they would hide the game from the plugin. Make a new scene, add this scene to it as a source, switch to the new scene, and add them there.", OBS_TEXT_INFO);
+	if (f->heatInView) {
+		auto w = obs_properties_add_text(p, "heat_warning", "A replay or heatmap source is in the scene that this filter watches, where it hides the game from the plugin. Remove that source. Then turn on the replay or the heatmap below, and the plugin shows it without a source.", OBS_TEXT_INFO);
 		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
 	}
+	obs_properties_add_bool(p, "own_replay", "Drain replay"); obs_properties_add_bool(p, "own_heatmap", "Ball heatmap");
 	auto a = obs_properties_add_list(p, "after", "After a drain", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(a, "Wait for my hotkey", 0); obs_property_list_add_int(a, "Play the replay", 1); obs_property_list_add_int(a, "Show the heatmap", 2);
+	obs_property_set_modified_callback(a, [](obs_properties_t *p, obs_property_t *, obs_data_t *s) {      // what plays by itself has to be on, so tick its box and lock it
+		int n = 1; for (auto k : {"own_replay", "own_heatmap"}) { bool on = obs_data_get_int(s, "after") == n++; if (on) obs_data_set_bool(s, k, true); obs_property_set_enabled(obs_properties_get(p, k), !on); } return true; });
 	obs_properties_add_text(p, "keys", "Set the hotkeys in Settings > Hotkeys. Search for Pinball Vision.", OBS_TEXT_INFO);
 	auto l = obs_properties_add_list(p, "show", "Show stats for", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(l, "This ball", 0); obs_property_list_add_int(l, "This player", 1); obs_property_list_add_int(l, "This game", 2); obs_property_list_add_int(l, "Everything since the last reset", 3);
@@ -392,7 +408,7 @@ static obs_properties_t *props(void *d) {
 }
 
 static void *create(obs_data_t *set, obs_source_t *src) {
-	auto f = new Filter; f->self = src; f->show = (int)obs_data_get_int(set, "show"); f->after = (int)obs_data_get_int(set, "after"); f->parts = readParts(set); f->gold = obs_data_get_bool(set, "gold"); readLook(f, set); f->t0 = obs_get_video_frame_time();
+	auto f = new Filter; f->self = src; f->show = (int)obs_data_get_int(set, "show"); readShows(f, set); f->view = pv::newReplayView(); f->parts = readParts(set); f->gold = obs_data_get_bool(set, "gold"); readLook(f, set); f->t0 = obs_get_video_frame_time();
 	obs_enter_graphics(); f->tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE); f->tapeTr = gs_texrender_create(GS_BGRA, GS_ZS_NONE); obs_leave_graphics();
 	{ std::lock_guard<std::mutex> l(allMx); all.push_back(f); }
 	f->th = std::thread(work, f); return f;
@@ -400,6 +416,7 @@ static void *create(obs_data_t *set, obs_source_t *src) {
 static void destroy(void *d) {
 	auto f = (Filter *)d; { std::lock_guard<std::mutex> l(f->mx); f->stop = true; } f->cv.notify_all(); f->th.join();
 	{ std::lock_guard<std::mutex> l(allMx); all.erase(std::remove(all.begin(), all.end(), f), all.end()); }
+	setPage(f, false); pv::freeReplayView(f->view);
 	obs_enter_graphics(); for (auto *r : {&f->main, &f->fieldRing, &f->tapeRing}) for (auto &s : r->s) gs_stagesurface_destroy(s.s); gs_texrender_destroy(f->tr); gs_texrender_destroy(f->tapeTr); obs_leave_graphics(); delete f;
 }
 bool obs_module_load(void) {
@@ -407,7 +424,7 @@ bool obs_module_load(void) {
 	static obs_source_info i = {};
 	i.id = "pinball_vision_filter"; i.type = OBS_SOURCE_TYPE_FILTER; i.output_flags = OBS_SOURCE_VIDEO;
 	i.get_name = [](void *) { return "Pinball Vision"; }; i.create = create; i.destroy = destroy; i.video_render = render; i.get_properties = props;
-	i.get_defaults = [](obs_data_t *d) { obs_data_set_default_int(d, "show", 2); pv::Look k; obs_data_set_default_int(d, "look_accent", k.accent); obs_data_set_default_int(d, "look_background", k.back); obs_data_set_default_int(d, "look_text", k.text); obs_data_set_default_int(d, "look_opacity", 91); for (auto &p : PARTS) obs_data_set_default_bool(d, (std::string("part_") + p.key).c_str(), p.on); }; i.update = [](void *d, obs_data_t *s) { ((Filter *)d)->show = (int)obs_data_get_int(s, "show"); ((Filter *)d)->after = (int)obs_data_get_int(s, "after"); ((Filter *)d)->parts = readParts(s); ((Filter *)d)->gold = obs_data_get_bool(s, "gold"); readLook((Filter *)d, s); };
+	i.get_defaults = [](obs_data_t *d) { obs_data_set_default_int(d, "show", 2); pv::Look k; obs_data_set_default_int(d, "look_accent", k.accent); obs_data_set_default_int(d, "look_background", k.back); obs_data_set_default_int(d, "look_text", k.text); obs_data_set_default_int(d, "look_opacity", 91); for (auto &p : PARTS) obs_data_set_default_bool(d, (std::string("part_") + p.key).c_str(), p.on); }; i.update = [](void *d, obs_data_t *s) { ((Filter *)d)->show = (int)obs_data_get_int(s, "show"); readShows((Filter *)d, s); ((Filter *)d)->parts = readParts(s); ((Filter *)d)->gold = obs_data_get_bool(s, "gold"); readLook((Filter *)d, s); };
 	i.video_tick = [](void *d, float) { ((Filter *)d)->fresh = true; };
 	obs_register_source(&i); pv::registerReplaySource();
 	keys[0] = obs_hotkey_register_frontend(keyNames[0], "Pinball Vision: play or stop the drain replay", replayKey, nullptr);

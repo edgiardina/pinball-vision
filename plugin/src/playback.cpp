@@ -137,11 +137,21 @@ static void renderReplay(void *d, gs_effect_t *) {
 	if (in < 1 || off > 0) { int b = in < 1 ? x1 : x0; rect((float)std::max(0, b - 14), 0, 28, H, s->look.accent); }
 	gs_set_linear_srgb(srgb);
 }
+Source *newReplayView() { auto s = new Source; s->th = std::thread(unpacker, s); return s; }
+void freeReplayView(Source *s) {
+	if (!s) return; { std::lock_guard<std::mutex> l(s->mx); s->stop = true; } s->cv.notify_all(); s->th.join(); for (auto *t : s->text) obs_source_release(t);
+	obs_enter_graphics(); gs_texture_destroy(s->tex); gs_texrender_destroy(s->pane); gs_texrender_destroy(s->all); obs_leave_graphics(); delete s;
+}
+void drawReplayView(Source *s, double w, double h) {
+	double k = std::min(w / W, h / H); bool fb = gs_framebuffer_srgb_enabled(); gs_enable_framebuffer_srgb(false);      // the picture is ready to show, no conversion
+	gs_blend_state_push(); gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA); gs_matrix_push(); gs_matrix_translate3f((float)((w - W * k) / 2), (float)((h - H * k) / 2), 0); gs_matrix_scale3f((float)k, (float)k, 1);
+	renderReplay(s, nullptr); gs_matrix_pop(); gs_blend_state_pop(); gs_enable_framebuffer_srgb(fb);
+}
 void registerReplaySource() {
 	static obs_source_info i = {}; i.id = "pinball_vision_replay"; i.type = OBS_SOURCE_TYPE_INPUT; i.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW; i.icon_type = OBS_ICON_TYPE_MEDIA;
 	i.get_name = [](void *) { return "Pinball drain replay"; }; i.get_width = [](void *) { return (uint32_t)W; }; i.get_height = [](void *) { return (uint32_t)H; };
-	i.create = [](obs_data_t *, obs_source_t *) -> void * { auto s = new Source; s->th = std::thread(unpacker, s); return s; };
-	i.destroy = [](void *d) { auto s = (Source *)d; { std::lock_guard<std::mutex> l(s->mx); s->stop = true; } s->cv.notify_all(); s->th.join(); for (auto *t : s->text) obs_source_release(t); obs_enter_graphics(); gs_texture_destroy(s->tex); gs_texrender_destroy(s->pane); gs_texrender_destroy(s->all); obs_leave_graphics(); delete s; };
+	i.create = [](obs_data_t *, obs_source_t *) -> void * { return newReplayView(); };
+	i.destroy = [](void *d) { freeReplayView((Source *)d); };
 	i.video_render = renderReplay; obs_register_source(&i);
 }
 }

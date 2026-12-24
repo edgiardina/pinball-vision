@@ -68,9 +68,9 @@ Pinball Vision is a filter. You add it to a video source or to a scene, not to t
 
    ![The + button below Effect Filters](docs/step2.png)
 
-3. The settings show on the right. Click **Add the stats overlay to this scene**. The heatmap and the replay are optional. Click their buttons if you want them.
+3. The settings show on the right. Click **Add the stats overlay to this scene**. The replay and the heatmap are optional. If you want them, select **Drain replay** and **Ball heatmap**.
 
-   ![The three buttons in the plugin settings](docs/step3.png)
+   ![The plugin settings](docs/step3.png)
 
 4. Close the filter window. Move the overlay to a position that does not hide the flippers or the score.
 
@@ -87,9 +87,9 @@ The plugin sees all that the scene shows. Thus the filter must be on the scene, 
 1. Make a scene with the name "Cameras". Add the playfield camera and the score camera to it.
 2. Make a second scene with the name "Stream". Add the "Cameras" scene to it as a source.
 3. Stay in "Stream". In the **Sources** list, click "Cameras". Then click **Filters**.
-4. Do steps 2 to 4 of [One video](#one-video). OBS adds the overlay, the heatmap and the replay to "Stream".
+4. Do steps 2 to 4 of [One video](#one-video). OBS adds the overlay to "Stream".
 
-Use "Stream" for your stream. The heatmap and the replay cannot be in "Cameras", because they hide the game from the plugin.
+Use "Stream" for your stream.
 
 Make the playfield and the score as large as you can. The plugin cannot read a very small score.
 
@@ -109,6 +109,8 @@ The heatmap shows where the ball spent its time. It goes away after 6 seconds.
 
 ### Show the replay or the heatmap
 
+Open the plugin settings and select **Drain replay**, **Ball heatmap**, or both. You do not add a scene or a source. The plugin shows them on top of the video that has the filter. If the filter is on one small camera, they show only in the area of that camera.
+
 You decide when they show. Set a hotkey for each one:
 
 1. In OBS, open **Settings** and select **Hotkeys**.
@@ -126,7 +128,11 @@ The plugin then waits until the ball is over. If a ball save returns the ball, o
 
 Some drains do not have a replay, because the plugin did not see the ball for a sufficient time. Then the key does nothing.
 
-The replay keeps the last 10 seconds of the playfield in memory. This uses a maximum of 120 MB. The heatmap and the replay also use more of your graphics card. If you do not add them, the plugin does not do this work.
+The replay keeps the last 10 seconds of the playfield in memory. This uses a maximum of 120 MB. The heatmap and the replay also use more of your graphics card. If you do not select them, the plugin does not do this work.
+
+If you added the replay or the heatmap as a source in an earlier version, that source continues to operate. While OBS shows that source, the plugin does not show a second one. To use the new method, remove the source and select the check box.
+
+You can also show the replay in a small area of a scene. Add the **Pinball drain replay** source to a scene that is not the scene with the filter.
 
 ### Live ball trail
 
@@ -134,7 +140,7 @@ The replay keeps the last 10 seconds of the playfield in memory. This uses a max
 
 The live ball trail is a bright line that follows the ball during play. It uses the accent color from the **Appearance** settings. In a multiball, each ball has its own trail.
 
-The trail is off until you turn it on. Set a hotkey for **Pinball Vision: turn the live ball trail on or off**, then push the key. Push it again to turn the trail off. The trail is always off when OBS starts. You do not add a source for it.
+The trail is off until you turn it on. Set a hotkey for **Pinball Vision: turn the live ball trail on or off**, then push the key. Push it again to turn the trail off. The trail is always off when OBS starts. You do not add a source for the trail.
 
 The plugin does not see the ball below ramps or behind other parts, so the trail has gaps there. The trail can also be a short distance behind a very fast ball. The top half of the playfield can start a few seconds after the bottom half. The trail uses more of your graphics card while it is on.
 

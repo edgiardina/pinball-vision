@@ -20,10 +20,12 @@ In the filter settings, use **Show stats for** to select this ball, this player,
 
 ## Show a heatmap after each drain
 
-In the filter settings, click **Add the ball heatmap to this scene**. The page is transparent during play. Approximately 5 seconds after a drain, it covers the scene for 6 seconds. If the next ball is in play, it goes away earlier. It shows a still picture of the playfield. The colors show where the ball spent its time. After a ball save, the plugin keeps the positions and adds the next ones.
+In the filter settings, set **After a drain** to **Show the heatmap**. To use only the hotkey, select **Ball heatmap**. The filter puts the heatmap on top of its own video. A scene or a source is not necessary.
 
-- Put the filter on the source or scene that shows the playfield. Do not put the heatmap in that scene. The plugin does not show it there, because it hides the game from the plugin. Make a new scene, add the first scene to it as a source, and put the heatmap in the new scene.
-- The plugin follows the ball on the full playfield only when a browser source has `heatmap` in its file name. This work uses more GPU time.
+After the ball is over, the heatmap covers the video for 6 seconds. If the next ball is in play, it goes away earlier. It shows a still picture of the playfield. The colors show where the ball spent its time. After a ball save, the plugin keeps the positions and adds the next ones.
+
+- You can also use `data/heatmap.html` as a browser source. Do not put it in the scene that has the filter, because it hides the game from the plugin. While OBS shows this source, the filter does not show a second heatmap.
+- The plugin follows the ball on the full playfield only when the heatmap, the replay or the live trail is on, or when a browser source has `heatmap` in its file name. This work uses more GPU time.
 - A ball that stops counts for half a second only. A long hold on a flipper thus does not hide the other areas.
 - The heatmap has gaps where a ramp or a toy hides the ball.
 
