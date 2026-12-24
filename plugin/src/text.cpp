@@ -65,13 +65,13 @@ void TextReader::findReels(const std::vector<Text> &X, double skip0, double skip
 	std::vector<Dot> D; for (auto &d : dots) if (d.n > 1) D.push_back(d);
 	std::sort(D.begin(), D.end(), [](const Dot &a, const Dot &b) { return a.x < b.x; });
 	for (size_t a = 0; a < D.size(); a++) for (size_t b = a + 1; b < D.size(); b++) {
-		double h = (D[a].h + D[b].h) / 2, dx = D[b].x - D[a].x, dy = D[b].y - D[a].y; if (dx < 1.2 * h || dx > 4 * h || std::abs(dy) > .35 * dx) continue;
+		double h = (D[a].h + D[b].h) / 2, dx = D[b].x - D[a].x, dy = D[b].y - D[a].y; if (dx < 1.2 * h || dx > 3.3 * h || std::abs(dy) > .35 * dx) continue;
 		std::vector<std::pair<int, Dot>> v{{0, D[a]}, {1, D[b]}}; int miss = 0;
 		for (int i = 2; i < 8 && miss < 2; i++) { auto &l = v.back(); int k = i - l.first; double px = l.second.x + dx * k, py = l.second.y + dy * k; const Dot *best = nullptr; for (auto &q : D) if (std::abs(q.x - px) < .22 * dx && std::abs(q.y - py) < .3 * h + .1 * dx && std::abs(q.h - h) < .45 * h && (!best || std::abs(q.x - px) < std::abs(best->x - px))) best = &q; if (best) { v.push_back({i, *best}); miss = 0; } else miss++; }
 		if (v.size() < 4) continue;
 		double n = (double)v.size(), si = 0, sii = 0, sx = 0, sy = 0, sxi = 0, syi = 0, sh = 0; for (auto &q : v) { si += q.first; sii += q.first * q.first; sx += q.second.x; sy += q.second.y; sxi += q.second.x * q.first; syi += q.second.y * q.first; sh += q.second.h; }
 		double e = n * sii - si * si; Reels r; r.dx = (n * sxi - si * sx) / e; r.dy = (n * syi - si * sy) / e; r.x = (sx - r.dx * si) / n; r.y = (sy - r.dy * si) / n; r.h = sh / n; r.n = v.back().first + 1; r.seen = 1;
-		double off = 0; for (auto &q : v) off = std::max(off, std::hypot(q.second.x - r.x - r.dx * q.first, q.second.y - r.y - r.dy * q.first)); if (off > .3 * r.h + .06 * r.dx) continue;
+		double off = 0; for (auto &q : v) off = std::max(off, std::hypot(q.second.x - r.x - r.dx * q.first, q.second.y - r.y - r.dy * q.first)); if (off > .3 * r.h + .06 * r.dx || r.dx > 3.3 * r.h) continue;
 		bool known = false; for (auto &o : reels) {      // the same row again, maybe with a digit more or less
 			double at = (r.x + r.dx * (r.n - 1) / 2 - o.x) / o.dx; if (at < -1 || at > o.n || std::abs(r.y + r.dy * (r.n - 1) / 2 - o.y - o.dy * at) > .8 * o.h) continue; known = true;
 			if (!o.fixed && (r.n > o.n || (r.n == o.n && o.seen < 4))) { int s = o.seen; o = r; o.seen = s; } if (looks != o.last) { o.seen++; o.last = looks; } break;
@@ -116,10 +116,10 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 		for (int i = 0; i < 9; i++) { double x = tile % 3 * 480., y = tile / 3 % 3 * 270.; int turn = tile / 9; tile = (tile + 1) % 27; if (x + 100 > skip0 && x + 860 < skip1) continue; closer(x + 480, y + 270, turn == 0 ? 2 : turn == 1 ? 2.4 : 1.7); break; }
 	auto right = [&](const Text &t, int n) { return t.conf > .75f && (int)t.s.size() == n && t.s.find_first_not_of("0123456789") == std::string::npos; };       // a reel that's turning gives a wrong count or a low score
 	// All players have the same reels. So with one row known, two digits of another row are enough to try the whole number there
-	Reels ref; ref.n = 0; for (auto &r : reels) if (r.good > 5 && r.good > .5 * r.tries && r.n > ref.n) ref = r;
-	if (ref.n) {
-		std::vector<Reels> tests;
-		for (auto &d : dots) for (auto &e : dots) {
+	int full = 0; auto sure = [](const Reels &r) { return r.good > 5 && r.good > .5 * r.tries; }; for (auto &r : reels) if (sure(r)) full = std::max(full, r.n);
+	if (full) {
+		std::vector<Reels> tests;      // the far side of the glass looks smaller, so every known row gets a turn as the example
+		for (auto &ref : reels) if (sure(ref) && ref.n == full) for (auto &d : dots) for (auto &e : dots) {
 			double w = e.x - d.x; int k = (int)std::lround(w / ref.dx); if (k < 1 || k >= ref.n || std::abs(w / k - ref.dx) > .12 * ref.dx || std::abs(e.y - d.y) > .25 * w || std::abs(d.h - ref.h) > .45 * ref.h || std::abs(e.h - ref.h) > .45 * ref.h) continue;
 			for (int i = 0; i + k < ref.n; i++) {
 				Reels a; a.dx = w / k; a.dy = (e.y - d.y) / k; a.x = d.x - a.dx * i; a.y = d.y - a.dy * i; a.h = ref.h; a.n = ref.n; a.seen = 2; a.last = looks; bool ok = true;
