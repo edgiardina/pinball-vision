@@ -201,7 +201,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 - Some games do not show who is up in a way that the plugin can read. Then the gold border and the player names do not show.
 - During multiball, a drain counts only if no ball stays in play.
 - The plugin does not see each ball save. A saved ball can count as a drain.
-- If the next ball starts very quickly, the automatic replay or heatmap can stay off. Use the hotkey.
+- If the next ball starts very quickly, or if the next player tries the flippers immediately, the automatic replay or heatmap can stay off. Use the hotkey.
 - Without a DirectX 12 graphics card, the plugin is too slow for a 60 fps video.
 
 ## If there is a problem
