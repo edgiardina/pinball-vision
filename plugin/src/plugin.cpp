@@ -33,6 +33,7 @@ static std::wstring dataDir() {
 struct Frame { std::vector<uint8_t> px; int stride = 0, gen = 0, x = 0, y = 0; bool wide = false, screen = false, field = false; double t = 0; };
 struct Shot { gs_stagesurf_t *s = nullptr; int w = 0, h = 0, gen = 0, x = 0, y = 0; bool wide = false, screen = false, field = false, full = false; double t = 0; };
 
+static std::atomic<bool> trailOn{false};                                     // the live trail. Always off when OBS starts
 struct Filter {
 	obs_source_t *self;
 	gs_texrender_t *tr = nullptr;
@@ -47,6 +48,7 @@ struct Filter {
 	std::atomic<bool> wantReset{false}, ok{false}, heatInView{false}, heatRefused{false};   // a heatmap inside the watched scene would hide the game from us
 	std::atomic<uint64_t> dropped{0}, seen{0};
 	std::atomic<int> rank{0}; std::atomic<uint64_t> alive{0}; std::atomic<bool> leads{false}; uint64_t twins = 0, ahead = 0;                        // see lead()
+	std::vector<std::vector<pv::Spot>> trail; double trailL = 0; std::atomic<double> trailAge{0};   // the live trail, with boxMx locked
 	std::mutex boxMx; pv::Box box; std::string status = "Loading the models...", look = "{}"; pv::Look replayLook;
 };
 
@@ -174,9 +176,10 @@ static void heatKey(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) {
 	if (!j.empty() && s) { pv::playReplay(nullptr); publish((Filter *)obs_obj_get_data(s), "{\"manual\":true," + j.substr(1), "pinballHeatmap"); } else blog(LOG_INFO, "[pinball-vision] there is no heatmap to show yet");      // the page hides it if it's already up
 	obs_source_release(s);
 }
-static obs_hotkey_id keys[2]; static const char *keyNames[2] = {"pinball_vision.replay", "pinball_vision.heatmap"};
+static void trailKey(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { if (pressed) { trailOn = !trailOn; blog(LOG_INFO, "[pinball-vision] live ball trail %s", trailOn ? "on" : "off"); } }
+static const int KEYS = 3; static obs_hotkey_id keys[KEYS]; static const char *keyNames[KEYS] = {"pinball_vision.replay", "pinball_vision.heatmap", "pinball_vision.trail"};
 static void saveKeys(obs_data_t *d, bool saving, void *) {
-	for (int i = 0; i < 2; i++) { obs_data_array_t *a = saving ? obs_hotkey_save(keys[i]) : obs_data_get_array(d, keyNames[i]); if (saving) obs_data_set_array(d, keyNames[i], a); else obs_hotkey_load(keys[i], a); obs_data_array_release(a); }
+	for (int i = 0; i < KEYS; i++) { obs_data_array_t *a = saving ? obs_hotkey_save(keys[i]) : obs_data_get_array(d, keyNames[i]); if (saving) obs_data_set_array(d, keyNames[i], a); else obs_hotkey_load(keys[i], a); obs_data_array_release(a); }
 }
 
 static void readScreen(Filter *f, pv::Engine *e) {
@@ -219,7 +222,7 @@ static void work(Filter *f) {
 	e->onHeat = [f](const std::string &j) { if (!f->leads) return; { std::lock_guard<std::mutex> l(lastMx); lastHeat = j; remember(f); } { std::lock_guard<std::mutex> l(f->autoMx); f->autoHeat = j; f->heatAt = f->drainAt; } showAuto(f); };
 	f->screenTh = std::thread(readScreen, f, e.get()); f->fieldTh = std::thread(readField, f, e.get()); f->tapeTh = std::thread(runTape, f, e.get());
 	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); std::lock_guard<std::mutex> l2(f->fdMx); std::lock_guard<std::mutex> l3(f->tpMx); f->stop = true; } f->scCv.notify_all(); f->tpCv.notify_all(); f->tapeTh.join(); f->fdCv.notify_all(); f->screenTh.join(); f->fieldTh.join(); } } join{f};
-	f->ok = true; std::string last; double lastSend = -10, lastLog = 0, play = 0, rose = 0, limit = 1e18; bool tail = false;
+	f->ok = true; std::string last; double lastSend = -10, lastLog = 0, play = 0, rose = 0, limit = 1e18; bool tail = false, heatWanted = false;
 	for (;;) {
 		Frame fr;
 		{ std::unique_lock<std::mutex> l(f->mx); f->cv.wait(l, [&] { return f->stop || !f->q.empty(); }); if (f->stop) break; fr = std::move(f->q.front()); f->q.pop_front(); }
@@ -230,13 +233,15 @@ static void work(Filter *f) {
 		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); { pv::Box c = f->gold ? e->upCard() : pv::Box(); if (std::abs(c.x - f->card.x) > 8 || std::abs(c.y - f->card.y) > 8 || !c.w != !f->card.w) f->cardSince = fr.t; else if (c.w) c = std::abs(c.w - f->card.w) + std::abs(c.h - f->card.h) < 12 ? f->card : c; f->card = c; } f->fieldBox = e->fieldBox(); f->wholeBox = f->replayOn ? e->wholeBox() : pv::Box(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
 		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) {
 			if (lead(f, (s.ready ? 2 : 0) + (s.score >= 0 ? 1 : 0))) {
-				{ std::lock_guard<std::mutex> l(f->boxMx); pv::setReplayLook(f->replayLook); } bool heat = publish(f, j); e->heatOn = heat || f->replayOn; } else e->heatOn = f->replayOn = false;
+				{ std::lock_guard<std::mutex> l(f->boxMx); pv::setReplayLook(f->replayLook); } bool heat = publish(f, j); heatWanted = heat || f->replayOn; } else heatWanted = f->replayOn = false;
 			last = j; lastSend = fr.t;
 		}   // resend now and then for overlays that just loaded
+		bool trail = trailOn && f->leads; e->heatOn = heatWanted || trail;          // the trail needs the upper playfield too
+		{ auto l = trail ? e->trail() : std::vector<std::vector<pv::Spot>>(); double L = e->flipperLength(); std::lock_guard<std::mutex> g(f->boxMx); f->trail.swap(l); f->trailL = L; }
 		// A replay that started by itself makes way for the next ball. Play time runs on for a few seconds after a drain, so it has to stop first, then go up again
 		if (f->autoReplay.exchange(false)) { limit = play + 2; tail = true; }
 		if (s.all.play > play) { tail = tail && fr.t - rose < 1.6; rose = fr.t; if (tail) limit = s.all.play + 2; } play = s.all.play; if (play >= limit) { limit = 1e18; pv::playReplay(nullptr); }
-		if (fr.t - lastLog > 30) { lastLog = fr.t; blog(LOG_INFO, "[pinball-vision] on \"%s\"%s, ball %.1f ms, flippers %.1f ms, text %.0f ms, heatmap %.1f ms, replay %.1f ms and %.0f MB, frames %llu, dropped %llu+%llu, OBS lagged %u of %u, %s", sourceName(f).c_str(), f->leads ? "" : " (not on the overlay)", e->msCrop, e->msWide, e->msText, e->msField(), (double)f->msTape, f->tape.bytes() / 1048576., (unsigned long long)f->seen, (unsigned long long)f->dropped, (unsigned long long)f->tapeDropped, obs_get_lagged_frames(), obs_get_total_frames(), j.c_str()); }
+		if (fr.t - lastLog > 30) { lastLog = fr.t; blog(LOG_INFO, "[pinball-vision] on \"%s\"%s, ball %.1f ms, flippers %.1f ms, text %.0f ms, heatmap %.1f ms, replay %.1f ms and %.0f MB, trail %.0f ms behind, frames %llu, dropped %llu+%llu, OBS lagged %u of %u, %s", sourceName(f).c_str(), f->leads ? "" : " (not on the overlay)", e->msCrop, e->msWide, e->msText, e->msField(), (double)f->msTape, f->tape.bytes() / 1048576., f->trailAge * 1000, (unsigned long long)f->seen, (unsigned long long)f->dropped, (unsigned long long)f->tapeDropped, obs_get_lagged_frames(), obs_get_total_frames(), j.c_str()); }
 	}
 }
 
@@ -254,6 +259,7 @@ static void collect(Filter *f, Shot &s) {
 	f->cv.notify_one();
 }
 static void grab(Filter *f, Filter::Ring &r, obs_source_t *target, float k, double x, double y, double w, double h, int ow, int oh, bool isWide, int gen, double t, bool screen = false) {
+	if (trailOn) for (int i = 0; i < 6; i++) if (Shot &o = r.s[(r.next + i) % 6]; o.full && t - o.t > .03) collect(f, o);      // the trail has to keep up with the ball, so don't wait for all 6
 	Shot &s = r.s[r.next]; r.next = (r.next + 1) % 6; collect(f, s);
 	gs_texrender_t *tr = &r == &f->tapeRing ? f->tapeTr : f->tr;                // its own, or both get remade at every change of size
 	gs_texrender_reset(tr); if (!gs_texrender_begin(tr, ow, oh)) return;
@@ -273,6 +279,12 @@ static void drawCard(Filter *f, obs_source_t *target) {
 	while (gs_effect_loop(e, "Solid")) for (auto &q : r) { gs_render_start(true); gs_vertex2f(q[0], q[1]); gs_vertex2f(q[2], q[1]); gs_vertex2f(q[0], q[3]); gs_vertex2f(q[2], q[3]); gs_render_stop(GS_TRISTRIP); }
 	gs_blend_state_pop();
 }
+// Drawn the same way as the border, so the plugin never sees its own trail
+static void drawLive(Filter *f, obs_source_t *target) {
+	std::vector<std::vector<pv::Spot>> l; double L; uint32_t c; { std::lock_guard<std::mutex> g(f->boxMx); if (f->trail.empty()) return; l = f->trail; L = f->trailL; c = f->replayLook.accent; }
+	uint32_t w = obs_source_get_base_width(target), h = obs_source_get_base_height(target); if (!w || !h) return;
+	double age = pv::drawTrail(l, (obs_get_video_frame_time() - f->t0) / 1e9, L, std::min(1920. / w, 1080. / h), c); if (age >= 0 && age < .12) f->trailAge = f->trailAge + (age - f->trailAge) * .02;
+}
 static void render(void *d, gs_effect_t *) {
 	auto f = (Filter *)d; obs_source_t *target = obs_filter_get_target(f->self);
 	if (f->fresh && f->ok && target) {
@@ -288,7 +300,7 @@ static void render(void *d, gs_effect_t *) {
 			gs_set_linear_srgb(srgb);
 		}
 	}
-	obs_source_skip_video_filter(f->self); if (f->gold && target) drawCard(f, target);
+	obs_source_skip_video_filter(f->self); if (trailOn && f->leads && target) drawLive(f, target); if (f->gold && target) drawCard(f, target);
 }
 
 // ---- Settings: nothing needs configuring ----
@@ -400,6 +412,7 @@ bool obs_module_load(void) {
 	obs_register_source(&i); pv::registerReplaySource();
 	keys[0] = obs_hotkey_register_frontend(keyNames[0], "Pinball Vision: play or stop the drain replay", replayKey, nullptr);
 	keys[1] = obs_hotkey_register_frontend(keyNames[1], "Pinball Vision: show or hide the ball heatmap", heatKey, nullptr);
+	keys[2] = obs_hotkey_register_frontend(keyNames[2], "Pinball Vision: turn the live ball trail on or off", trailKey, nullptr);
 	obs_frontend_add_save_callback(saveKeys, nullptr); blog(LOG_INFO, "[pinball-vision] version %s loaded", PV_VERSION); return true;
 }
 void obs_module_unload(void) { pv::playReplay(nullptr); { std::lock_guard<std::mutex> l(lastMx); lastReplay.reset(); obs_weak_source_release(lastFrom); lastFrom = nullptr; } pv::updateFinish(); }

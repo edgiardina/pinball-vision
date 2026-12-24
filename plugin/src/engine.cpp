@@ -139,13 +139,14 @@ struct Engine::Watch {
 Engine::Engine(const std::wstring &d, bool g) : dir(d), gpu(g) {
 	st.player = 1;
 	wide = std::make_unique<Net>(dir + L"\\flippers.onnx", 3, 544, 960, gpu);
-	heat = std::make_unique<Heat>(dir, gpu);
+	trails = std::make_unique<Trail>(); heat = std::make_unique<Heat>(dir, gpu); heat->trails = trails.get();
 	device = wide->onGpu ? "GPU" : "CPU";
 	state.onChange = [this](GameState::Phase p, double t) { if (p == GameState::Over) { unsave(t); emit("over", "", t); } else if (p == GameState::Playing) emit("goes on", "", t); };
 }
 Engine::~Engine() = default;
 Box Engine::box() const { std::lock_guard<std::mutex> l(mx); return bx; }
 std::vector<Spot> Engine::path(double a, double b) const { return heat->path(a, b); }
+std::vector<std::vector<Spot>> Engine::trail() const { return trails->lines(); }
 double Engine::flipperLength() const { std::lock_guard<std::mutex> l(mx); return std::max(left.L, right.L); }
 Box Engine::wholeBox() const { return heatOn ? heat->whole() : Box(); }
 Box Engine::fieldBox() const { return heatOn ? heat->box() : Box(); }
@@ -331,7 +332,7 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 		if (lightOn) state.saveLight(std::max(a ? light.last : -1e9, b ? tint.last : -1e9));
 		if (lightOn != was) emit("save light", was ? "off" : "on", t);
 	}
-	link(d, f); extend(weak, f); cropN++; if (inPlay(f)) { ballSeen = t; state.ball(t); } if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
+	link(d, f); extend(weak, f); trails->note(live, f, std::max(left.L, right.L), false); cropN++; if (inPlay(f)) { ballSeen = t; state.ball(t); } if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
 	if (cropN % 6 == 0) { judge(f, false); state.tick(t); }
 	if (cropN % 12 == 0 && heatOn) {                                           // a returned ball shows up here before it's back at the flippers
 		double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; int n = 0;

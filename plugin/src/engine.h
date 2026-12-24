@@ -37,7 +37,7 @@ struct Stats {
 };
 
 class TextReader; class Board; class Cards;
-class Net; class Heat;
+class Net; class Heat; class Trail;
 // Adds each hit to the track it continues, or starts a new one. `reach` is in flipper lengths, `back` is how many points to take the speed from.
 void linkHits(std::vector<std::shared_ptr<Track>> &live, std::vector<std::shared_ptr<Track>> &tracks, const std::vector<Pt> &d, double f, double L, double reach, size_t back);
 class Engine {
@@ -51,6 +51,7 @@ public:
 	void feedWide(const uint8_t *bgra, int stride, double t);                // 960x540, about 4 times a second
 	void feedScreen(const uint8_t *bgra, int stride, double t);              // 1920x1080, about twice a second
 	std::vector<Spot> path(double from, double to) const;                    // only while heatOn
+	std::vector<std::vector<Spot>> trail() const;                            // the last moments of each ball that moves right now, one line per track. Upper playfield only while heatOn
 	double flipperLength() const;
 	Box wholeBox() const;                                                    // the whole playfield, for the replay
 	Box fieldBox() const;                                                    // the playfield above box(), for the heatmap. w == 0 until known
@@ -104,7 +105,7 @@ private:
 	struct Cand { double f; std::string side; };
 	std::deque<Cand> pending;
 	std::vector<std::unique_ptr<Watch>> watch;
-	std::unique_ptr<Heat> heat; std::atomic<double> flippersAt{-1e9};        // last time both flippers were in view
+	std::unique_ptr<Trail> trails; std::unique_ptr<Heat> heat; std::atomic<double> flippersAt{-1e9};        // last time both flippers were in view
 	std::unique_ptr<TextReader> reader; std::unique_ptr<Board> board; std::unique_ptr<Cards> cards; std::map<int, Box> cardAt; int screens = 0; std::recursive_mutex smx;
 	std::map<int, int> ballOf; bool freshGame = false;                       // ball number per player, counted from the start of the game if the screen doesn't say
 	std::deque<double> saves, drainTimes; std::atomic<bool> ended{false}, screenKnown{false}; std::atomic<double> ballSeen{-1e9}, ballMaybe{-1e9};   // maybe = something ball-like, which can be a lamp

@@ -9,6 +9,7 @@ Pinball Vision is an OBS plugin for pinball streams. It looks at your video and 
 - Number of saved balls
 - A gold border around the card of the player who is up
 - A slow motion replay of the last drain, and a heatmap of the ball
+- A live trail behind the ball
 
 It finds the flippers and the score without setup for each game. It does not use an account or an API key. All the work occurs on your computer. The plugin uses the internet only when you click **Check for updates**.
 
@@ -115,7 +116,7 @@ You decide when they show. Set a hotkey for each one:
 3. Click the field for the replay or the heatmap. Then push the key that you want.
 4. Click **OK**.
 
-![The two Pinball Vision hotkeys in the OBS settings](docs/hotkeys.png)
+![The three Pinball Vision hotkeys in the OBS settings](docs/hotkeys.png)
 
 After a drain, wait approximately 5 seconds. Then push the key. Push it again to stop.
 
@@ -126,6 +127,16 @@ The plugin then waits until the ball is over. If a ball save returns the ball, o
 Some drains do not have a replay, because the plugin did not see the ball for a sufficient time. Then the key does nothing.
 
 The replay keeps the last 10 seconds of the playfield in memory. This uses a maximum of 120 MB. The heatmap and the replay also use more of your graphics card. If you do not add them, the plugin does not do this work.
+
+### Live ball trail
+
+![The live ball trail behind the ball on Sinbad](docs/trail.jpg)
+
+The live ball trail is a bright line that follows the ball during play. It uses the accent color from the **Appearance** settings. In a multiball, each ball has its own trail.
+
+The trail is off until you turn it on. Set a hotkey for **Pinball Vision: turn the live ball trail on or off**, then push the key. Push it again to turn the trail off. The trail is always off when OBS starts. You do not add a source for it.
+
+The plugin does not see the ball below ramps or behind other parts, so the trail has gaps there. The trail can also be a short distance behind a very fast ball. The top half of the playfield can start a few seconds after the bottom half. The trail uses more of your graphics card while it is on.
 
 ### Try it without a game
 

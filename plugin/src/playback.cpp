@@ -54,6 +54,42 @@ static void ribbon(const std::vector<Bead> &v) {
 		gs_render_stop(GS_TRISTRIP);
 	}
 }
+// ---- The live trail ----
+// A ball that was lost for a moment comes back as a new line. Puts those together
+static std::vector<std::vector<Spot>> joined(std::vector<std::vector<Spot>> in, double L) {
+	std::vector<std::vector<Spot>> o; in.erase(std::remove_if(in.begin(), in.end(), [](auto &s) { return s.size() < 2; }), in.end());
+	std::sort(in.begin(), in.end(), [](auto &a, auto &b) { return a[0].t < b[0].t; });
+	for (auto &s : in) {
+		bool done = false;
+		for (auto &p : o) { double gap = s[0].t - p.back().t, d = std::hypot(s[0].x - p.back().x, s[0].y - p.back().y); if (gap > 0 && gap <= .25 && d < L * (.4 + 55 * gap)) { p.insert(p.end(), s.begin(), s.end()); done = true; break; } }
+		if (!done) o.push_back(std::move(s));
+	}
+	return o;
+}
+double drawTrail(const std::vector<std::vector<Spot>> &lines, double now, double L, double k, uint32_t accent) {
+	if (lines.empty() || L <= 0 || k <= 0) return -1;
+	const double TAIL = .55; double gr = 1, gg = .31, gb = .04, newest = -1; if (accent != Look().accent) { gr = (accent & 255) / 255.; gg = (accent >> 8 & 255) / 255.; gb = (accent >> 16 & 255) / 255.; }
+	bool linear = gs_framebuffer_srgb_enabled(); auto c = [&](double v) { return linear ? (double)gs_srgb_nonlinear_to_linear((float)v) : v; }; const double z = L / 52 / k;
+	gs_blend_state_push(); gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	for (auto &s : joined(lines, L)) {
+		auto &a = s.back(), &b = s[s.size() > 2 ? s.size() - 3 : 0]; double age = now - a.t, d = a.t - b.t; if (age > TAIL) continue; if (newest < 0 || age < newest) newest = age;
+		// The last look is a few frames old by now, so carry on to where a fast ball should be
+		if (age > 0 && age < .12 && d > .01 && std::hypot(a.x - b.x, a.y - b.y) / d > 3 * L) { Spot n = a; double g = std::min(.1, age) / d; n.t = now; n.x += (a.x - b.x) * g; n.y += (a.y - b.y) * g; s.push_back(n); }
+		std::vector<Bead> glow, core; V2 was{-1e9, 0}; int n = (int)s.size();
+		for (int i = 0; i + 1 < n; i++) {      // a smooth curve through all the points
+			auto &p0 = s[std::max(0, i - 1)], &p1 = s[i], &p2 = s[i + 1], &p3 = s[std::min(n - 1, i + 2)]; int m = std::max(2, (int)(std::hypot(p2.x - p1.x, p2.y - p1.y) / 5) + 1); bool last = i + 2 == n;
+			for (int j = 0; j < m + last; j++) {
+				double u = (double)j / m, v = 1 - (now - (p1.t + (p2.t - p1.t) * u)) / TAIL; if (v <= 0) continue; v = std::min(v, 1.);
+				auto at = [&](double a, double b, double c, double d) { return .5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u) / k; };
+				V2 q{at(p0.x, p1.x, p2.x, p3.x), at(p0.y, p1.y, p2.y, p3.y)}; if (std::hypot(q.x - was.x, q.y - was.y) < 3 / k) continue; was = q;
+				glow.push_back({q, (9 + 15 * v) * z, c(gr), c(gg), c(gb), .85 * v}); core.push_back({q, (1.5 + 3.5 * v) * z, 1, c(.9), c(.65), v});
+			}
+		}
+		ribbon(glow); ribbon(core);
+	}
+	gs_blend_state_pop(); return newest;
+}
+
 static const int W = 1920, H = 1080, PW = 762, PH = 1016, PX = 860, PY = 32;
 // The camera picture with the trail, for one moment. zoom 0 = whole width, 1 = close to the ball
 static void drawPane(Source *s, const Replay &r, double t, double zoom, bool whole) {

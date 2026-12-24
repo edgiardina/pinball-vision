@@ -9,4 +9,7 @@ void setReplayLook(const Look &l);
 void registerReplaySource();
 void playReplay(std::shared_ptr<Replay> r);                                  // null stops it
 bool replayPlaying();
+// Draws the live trail over the video, inside a filter's render. now and the times in `lines` are seconds, k is 1920x1080 pixels per source pixel.
+// Returns how old the newest look at a ball is, or -1 if there's nothing to draw
+double drawTrail(const std::vector<std::vector<Spot>> &lines, double now, double L, double k, uint32_t accent);
 }

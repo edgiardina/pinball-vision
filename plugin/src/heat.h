@@ -4,6 +4,7 @@
 #include <functional>
 #include <unordered_map>
 #include "engine.h"
+#include "trail.h"
 namespace pv {
 class Heat {
 public:
@@ -19,7 +20,7 @@ public:
 	void ballEnd(double t, int player, int ball);
 	void drain(double t, const std::string &side, int player, int ball);
 	std::string take(double now);                                            // JSON for the last drain, once. Empty if there's nothing new
-	std::atomic<double> ms{0};
+	std::atomic<double> ms{0}; Trail *trails = nullptr;
 private:
 	struct Step { float t, x0, y0, x, y, w; bool moves; };
 	struct End { double t; int player, ball; };

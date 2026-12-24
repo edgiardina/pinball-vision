@@ -1,5 +1,5 @@
 // Test tool: runs the engine on a video file through ffmpeg and prints what it finds.
-// pinball_cli DATA_DIR VIDEO [SECONDS, 0 for all] [gpu|cpu] [START_SECOND] [HEATMAP_FILE, one JSON line per drain]
+// pinball_cli DATA_DIR VIDEO [SECONDS, 0 for all] [gpu|cpu] [START_SECOND] [HEATMAP_FILE, one JSON line per drain] [TRAIL_FILE, one line per frame]
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
@@ -27,6 +27,7 @@ int wmain(int c, wchar_t **v) {
 	if (!pv::Engine::loadRuntime(d, err)) { printf("%s\n", err.c_str()); return 2; }
 	pv::Engine e(v[1], c < 5 || std::wstring(v[4]) != L"cpu"); e.onEvent = [](const pv::Event &x) { printf("%s %.2f %s\n", x.type.c_str(), x.t, x.side.c_str()); };
 	FILE *hf = c > 6 ? _wfopen(v[6], L"wb") : nullptr; std::vector<uint8_t> z; e.heatOn = !!hf; if (hf) e.onHeat = [&](const std::string &j) { fprintf(hf, "%s\n", j.c_str()); printf("heatmap %.200s\n", j.c_str()); };
+	FILE *tf = c > 7 ? _wfopen(v[7], L"wb") : nullptr;
 	std::wstring cmd = L"ffmpeg -v quiet -threads 3 -ss " + std::wstring(c > 5 ? v[5] : L"0") + L" -i \"" + std::wstring(v[2]) + L"\" -vf \"fps=60,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:0:0\" -f rawvideo -pix_fmt bgra -";
 	FILE *p = _wpopen(cmd.c_str(), L"rb"); std::vector<uint8_t> f(1920 * 1080 * 4), a(960 * 540 * 4), b; int n = 0, lim = c > 3 ? _wtoi(v[3]) * 60 : 0; auto t0 = std::chrono::steady_clock::now();
 	while ((!lim || n < lim) && fread(f.data(), 1, f.size(), p) == f.size()) {
@@ -35,6 +36,7 @@ int wmain(int c, wchar_t **v) {
 		auto h = e.fieldBox(); if (hf && h.w && n % 2 == 0) { z.resize((size_t)h.outW * h.outH * 4); shrink(f.data(), 1920, 1080, h.x, h.y, h.w, h.h, z.data(), h.outW, h.outH); e.feedField(z.data(), h.outW * 4, t, h.gen); }
 		if (n % 15 == 0) { shrink(f.data(), 1920, 1080, 0, 0, 1920, 1080, a.data(), 960, 540); e.feedWide(a.data(), 960 * 4, t); }
 		if (n % 30 == 0) e.feedScreen(f.data(), 1920 * 4, t);
+		if (tf) { fprintf(tf, "%d %.1f", n, e.flipperLength()); for (auto &l : e.trail()) { fprintf(tf, " |"); for (auto &q : l) fprintf(tf, " %.3f,%.0f,%.0f", q.t, q.x, q.y); } fprintf(tf, "\n"); }
 		n++;
 	}
 	_pclose(p); e.finish(); if (hf) fclose(hf);

@@ -98,7 +98,7 @@ void Heat::feed(const uint8_t *px, int stride, double t, int gen) {
 	std::copy_n(old[0]->g.data(), P, &in[3 * P]); std::copy_n(old[1]->g.data(), P, &in[4 * P]); net->run(); lastRun = t;
 	std::vector<Pt> d; double f = t * 60; const float *o = net->out.data();
 	for (int i = 0; i < net->ow * net->oh; i++) if (o[i] > .3f) d.push_back({f, ((i % net->ow) * 4 + 2.) * b.w / W + b.x, ((i / net->ow) * 4 + 2.) * b.h / H + b.y, o[i], 0});
-	linkHits(live, tracks, d, f, L, .8, 2);
+	linkHits(live, tracks, d, f, L, .8, 2); if (trails) trails->note(live, f, L, true);
 	for (size_t i = 0; i < tracks.size();) if (f - tracks[i]->q.back().f > 12) {
 		Track k = *tracks[i]; tracks.erase(tracks.begin() + i); add(k, 4);
 	} else i++;
