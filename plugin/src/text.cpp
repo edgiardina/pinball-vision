@@ -114,16 +114,19 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 		for (int i = 0; i < 9; i++) { double x = tile % 3 * 480., y = tile / 3 * 270.; tile = (tile + 1) % 9; if (x + 100 > skip0 && x + 860 < skip1) continue; closer(x, y); break; }
 	auto right = [&](const Text &t, int n) { return t.conf > .75f && (int)t.s.size() == n && t.s.find_first_not_of("0123456789") == std::string::npos; };       // a reel that's turning gives a wrong count or a low score
 	for (auto &r : reels) if (r.seen > 1) {
-		for (int side = 0; side < 2 && r.n < most; side++) {                  // all players have the same number of reels, so one of these is missing a digit
-			Reels a = r; a.n++; if (!side) { a.x -= a.dx; a.y -= a.dy; } if (!right(readReels(px, stride, a), a.n)) continue;
-			if (++r.more[side] > 3) { a.more[0] = a.more[1] = 0; r = a; } break;
+		for (int side = 0; side < 2 && r.good > 5 && r.n < 7 && (!r.fixed || r.n < most); side++) {      // is there one more digit at either end?
+			if (r.looked[side] >= 60 && looks % 20) continue;
+			Reels a = r; a.n++; if (!side) { a.x -= a.dx; a.y -= a.dy; } Text e = readReels(px, stride, a); r.looked[side]++; if (!right(e, a.n) || e.conf < .93f) continue;
+			// Next to the reels there's often the 1 of "1UP". It never changes, and it can only be 1 to 4
+			r.more[side]++; r.digits[side] |= 1 << ((side ? e.s.back() : e.s[0]) - '0'); int m = r.digits[side]; bool label = !(m & ~0x1e) && !(m & (m - 1));
+			if (r.more[side] > 7 && r.more[side] > .6 * r.looked[side] && !label) { a.tries = a.good = a.moved = 0; for (int k = 0; k < 2; k++) a.more[k] = a.looked[k] = a.digits[k] = 0; a.was.clear(); r = a; break; }
 		}
 		Text t = readReels(px, stride, r); double y0 = std::min(t.y, t.ry) - r.h; R.erase(std::remove_if(R.begin(), R.end(), [&](Text &q) { double c = (q.x0 + q.x1) / 2; return !q.reel && c > t.x0 && c < t.x1 && q.y > y0 && q.y < y0 + 2 * r.h + std::abs(r.dy) * r.n; }), R.end());
 		if (getenv("PV_REELS")) fprintf(stderr, "%d x%.0f y%.0f dx%.1f h%.0f n%d seen%d: %s %.2f\n", looks, r.x, r.y, r.dx, r.h, r.n, r.seen, t.s.c_str(), t.conf);
 		bool ok = right(t, r.n); r.tries++; r.good += ok; if (r.tries > 200) { r.tries /= 2; r.good /= 2; }
 		if (ok && r.n >= most && r.good > .3 * r.tries) R.push_back(t);
 		if (!ok) continue; char a = t.s[0], z = t.s.back();      // the 1 of "1UP" right next to the reels isn't part of the score
-		if (r.was.size() == t.s.size() && r.was != t.s) { r.moved++; r.tail = z != '0' && z == r.was.back() ? r.tail + 1 : 0; } r.was = t.s;
+		if (r.was.size() == t.s.size() && r.was != t.s) { r.moved = std::max(0, r.moved + (t.s > r.was ? 1 : -1)); r.tail = z != '0' && z == r.was.back() ? r.tail + 1 : 0; } r.was = t.s;
 		bool first = a > '0' && a < '5' && t.s.find_first_not_of('0', 1) == std::string::npos, end = z > '0' && z < '5' && t.s.find_first_not_of('0') == t.s.size() - 1; r.zeros = first || end ? r.zeros + 1 : 0;
 		if (r.n > 4 && (r.zeros > 30 || r.tail > 5)) { if (r.zeros > 30 && first) { r.x += r.dx; r.y += r.dy; } r.n--; r.zeros = r.tail = 0; r.fixed = true; r.was.clear(); }
 	}
