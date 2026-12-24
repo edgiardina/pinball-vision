@@ -46,7 +46,9 @@ This is an early version. It makes mistakes on some games. See [Limits](#limits)
 
 1. Open the filter settings and click **Check for updates**.
 2. If there is a new version, click the **Update** button.
-3. Close OBS. The new version installs in a few seconds. Then open OBS again.
+3. Close OBS and wait approximately 15 seconds. Then open OBS again.
+
+Your filter and its settings stay in OBS. Do not add the filter again. If you open OBS too soon, the new version starts the next time that you open OBS. The filter settings show this.
 
 Versions 0.1.0 and 0.1.1 do not have this button. To update them, use the installer.
 

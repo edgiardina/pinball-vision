@@ -86,15 +86,36 @@ void updateDownload(void *source) {
 		set(w, [&](UpdateState &s) { file = p; s.step = UpdateStep::Ready; });
 	});
 }
+// The folder OBS loaded the plugin from
+static std::wstring home() {
+	HMODULE me; wchar_t d[MAX_PATH], full[MAX_PATH]; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&home, &me); GetModuleFileNameW(me, d, MAX_PATH);
+	GetFullPathNameW(d, MAX_PATH, full, nullptr); std::wstring dir = full; return dir.substr(0, dir.find_last_of(L"\\/"));
+}
+static bool each(const std::wstring &dir, const wchar_t *what, bool del) {
+	WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((dir + what).c_str(), &d); if (h == INVALID_HANDLE_VALUE) return false;
+	if (del) do DeleteFileW((dir + d.cFileName).c_str()); while (FindNextFileW(h, &d)); FindClose(h); return true;
+}
+// When OBS closes we write down which version is about to install, so the next start can tell if it did
+static std::wstring noteFile() { wchar_t t[MAX_PATH]; GetTempPathW(MAX_PATH, t); return std::wstring(t) + L"pinball-vision-update.txt"; }
+static std::string pending; static ULONGLONG loadedAt;
+std::string updateNote() {
+	if (pending.empty()) return "";
+	if (each(home() + L"\\", L"pinball-vision.dll.old*", false)) return "Version " + pending + " is installed. Restart OBS to use it.";      // the installer renamed the file we're running from
+	return GetTickCount64() - loadedAt < 60000 ? "Version " + pending + " is installing..." : "Version " + pending + " didn't install. Click Check for updates to try again.";
+}
 void updateCleanup() {
+	loadedAt = GetTickCount64(); each(home() + L"\\", L"*.old*", true); each(home() + L"\\data\\", L"*.old*", true);
+	if (FILE *f = _wfopen(noteFile().c_str(), L"rb")) { char b[32] = {}; fread(b, 1, 31, f); fclose(f); if (newer(b, PV_VERSION)) pending = b; else DeleteFileW(noteFile().c_str()); }
+	if (!pending.empty()) blog(LOG_INFO, "[pinball-vision] update: version %s was going to install, this is still %s", pending.c_str(), PV_VERSION);
 	wchar_t t[MAX_PATH]; GetTempPathW(MAX_PATH, t); WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((std::wstring(t) + L"pinball-vision-setup-*.exe").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
-	do DeleteFileW((std::wstring(t) + d.cFileName).c_str()); while (FindNextFileW(h, &d)); FindClose(h);
+	FILETIME n; GetSystemTimeAsFileTime(&n); auto num = [](FILETIME f) { return (ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime; };
+	do if (num(n) > num(d.ftLastWriteTime) + 36000000000ull) DeleteFileW((std::wstring(t) + d.cFileName).c_str());      // a newer one may be about to run, if OBS was opened again right away
+	while (FindNextFileW(h, &d)); FindClose(h);
 }
 void updateFinish() {
 	quit = true; if (th.joinable()) th.join(); if (updateState().step != UpdateStep::Ready) return;
 	if (hashOf(file) != sha) { DeleteFileW(file.c_str()); return; }
-	HMODULE me; wchar_t d[MAX_PATH]; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&updateFinish, &me); GetModuleFileNameW(me, d, MAX_PATH);
-	wchar_t full[MAX_PATH]; GetFullPathNameW(d, MAX_PATH, full, nullptr); std::wstring dir = full; dir = dir.substr(0, dir.find_last_of(L"\\/"));
+	std::wstring dir = home(); if (FILE *f = _wfopen(noteFile().c_str(), L"wb")) { fputs(updateState().version.c_str(), f); fclose(f); }
 	std::wstring c = L"\"" + file + L"\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /WAITFOR=" + std::to_wstring(GetCurrentProcessId()) + L" /DIR=\"" + dir + L"\" /LOG=\"" + file + L".log\"";
 	STARTUPINFOW si = {sizeof(si)}; PROCESS_INFORMATION pi; bool ok = CreateProcessW(file.c_str(), &c[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
 	blog(ok ? LOG_INFO : LOG_WARNING, "[pinball-vision] update: installer %s", ok ? "started" : "couldn't start"); if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }

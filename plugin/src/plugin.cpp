@@ -94,6 +94,9 @@ static bool lead(Filter *f, int rank) {
 		now = top == f; changed = f->leads.exchange(now) != now; name = sourceName(f);
 	}
 	if (changed && now) blog(LOG_INFO, "[pinball-vision] the overlay shows the stats from \"%s\"", name.c_str());
+	static std::mutex noteMx; static uint64_t noteAt = 0; static std::string note; uint64_t ns = os_gettime_ns(); bool told = false;
+	if (now) { std::lock_guard<std::mutex> l(noteMx); if (ns - noteAt > 1000000000ull) { noteAt = ns; auto n = pv::updateNote(); if (n != note) { note = n; told = true; if (!n.empty()) blog(LOG_INFO, "[pinball-vision] update: %s", n.c_str()); } } }
+	if (told) obs_source_update_properties(f->self);
 	if (f->twins != others) { f->twins = others; obs_source_update_properties(f->self); }      // the warning in the settings
 	return now;
 }
@@ -395,13 +398,13 @@ static obs_properties_t *props(void *d) {
 	auto u = pv::updateState(); auto say = [&](const std::string &t) { obs_properties_add_text(p, "update_status", t.c_str(), OBS_TEXT_INFO); };
 	auto check = [&] { obs_properties_add_button(p, "update", "Check for updates", [](obs_properties_t *, obs_property_t *, void *d) { pv::updateCheck(((Filter *)d)->self); obs_source_update_properties(((Filter *)d)->self); return false; }); };
 	switch (u.step) {
-	case pv::UpdateStep::Idle: say("Version " PV_VERSION); check(); break;
+	case pv::UpdateStep::Idle: { auto n = pv::updateNote(); say(n.empty() ? "Version " PV_VERSION : n + " You have " PV_VERSION "."); check(); break; }
 	case pv::UpdateStep::Checking: say("Checking for updates..."); break;
 	case pv::UpdateStep::Newest: say("Version " PV_VERSION " is the newest version."); check(); break;
 	case pv::UpdateStep::Available: say("Version " + u.version + " is available. You have " PV_VERSION ".");
 		obs_properties_add_button(p, "update", ("Update to " + u.version + " when OBS closes").c_str(), [](obs_properties_t *, obs_property_t *, void *d) { pv::updateDownload(((Filter *)d)->self); obs_source_update_properties(((Filter *)d)->self); return false; }); break;
 	case pv::UpdateStep::Downloading: say("Downloading version " + u.version + ", " + std::to_string(u.percent) + "%"); break;
-	case pv::UpdateStep::Ready: say("Version " + u.version + " will install when you close OBS."); break;
+	case pv::UpdateStep::Ready: say("Version " + u.version + " will install when you close OBS. If you open OBS again right away, it can take one more restart."); break;
 	case pv::UpdateStep::Failed: say(u.error + " You can download the newest version from <a href=\"https://github.com/edgiardina/pinball-vision/releases/latest\">github.com/edgiardina/pinball-vision</a>."); check(); break;
 	}
 	return p;

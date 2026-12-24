@@ -7,6 +7,7 @@ struct UpdateState { UpdateStep step = UpdateStep::Idle; std::string version, er
 UpdateState updateState();
 void updateCheck(void *source);        // obs_source_t whose settings window should refresh
 void updateDownload(void *source);
-void updateCleanup();                  // deletes installers left over from earlier updates
+void updateCleanup();                  // call when OBS loads the plugin: deletes what's left over from earlier updates
+std::string updateNote();              // what became of the last update, empty if there's nothing to say
 void updateFinish();                   // call when OBS unloads the plugin: starts the installer if one is ready
 }
