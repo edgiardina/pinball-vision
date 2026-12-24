@@ -18,7 +18,7 @@ private:
 	// The score reels of an older game: single digits in a row with wide gaps. Too far apart for the text model to see one number, and often too small for it to see at all
 	struct Reels { double x, y, dx, dy, h; int n, seen, last, more[2] = {}, looked[2] = {}, digits[2] = {}, tries = 0, good = 0, moved = 0, zeros = 0, tail = 0; bool fixed = false; std::string was; };       // good = how many of the tries gave a clean number                   // middle of the first digit, step to the next one
 	struct Dot { double x, y, h; int n, last; }; std::vector<Dot> dots;       // places where a single digit was seen
-	std::vector<Reels> reels; int looks = 0, tile = 0, closeN = 0;
+	std::vector<Reels> reels; int looks = 0, tile = 0, closeN = 0; size_t tested = 0;
 	void findText(const uint8_t *px, int stride, double x0, double y0, double zoom, std::vector<Quad> &Q);
 	std::string readBox(const uint8_t *px, int stride, const Quad &q, float &conf);
 	void findReels(const std::vector<Text> &x, double skip0, double skip1);

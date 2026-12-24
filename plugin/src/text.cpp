@@ -105,16 +105,34 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 	for (auto &r : reels) if (r.good > 3 && r.good > .5 * r.tries) {      // art that looks like a row of digits doesn't read well for long
 		if (r.moved > 1) most = std::max(most, r.n); if (r.good > best) { best = r.good; rx = r.x + r.dx * (r.n - 1) / 2; ry = r.y; }
 	}
-	auto closer = [&](double x, double y) {
-		std::vector<Quad> q2; findText(px, stride, x, y, 2, q2); std::vector<Text> z;
+	auto closer = [&](double cx, double cy, double zoom) {      // around a point. A still picture misses the same digits every time, so the zoom changes from look to look
+		double w = 1920 / zoom, h = 1080 / zoom; std::vector<Quad> q2; findText(px, stride, std::clamp(cx - w / 2, 0., 1920 - w), std::clamp(cy - h / 2, 0., 1080 - h), zoom, q2); std::vector<Text> z;
 		for (auto &q : q2) { if (q.hw > 6 * q.hh || q.hh > 30 || (q.cx > skip0 && q.cx < skip1)) continue; Text t; t.h = 2 * q.hh; t.y = q.cy; t.x0 = q.cx - q.hw * q.ux; t.x1 = q.cx + q.hw * q.ux; t.r = t.x1; t.ry = q.cy + q.hw * q.uy; t.s = readBox(px, stride, q, t.conf); z.push_back(t); }
 		findReels(z, skip0, skip1);
 	};
 	if (best) {
-		if (closeN < 40 ? looks % 2 == 0 : looks % 60 == 0) { int k = closeN++ % 4; closer(std::clamp(rx - 480 + (k & 1 ? 300 : -300), 0., 960.), std::clamp(ry - 270 + (k & 2 ? 160 : -160), 0., 540.)); }
+		if (closeN < 40 ? looks % 2 == 0 : looks % 60 == 0) { int k = closeN++; closer(rx + (k & 1 ? 280 : -280), ry + (k & 2 ? 160 : -160), k / 4 % 3 == 0 ? 2 : k / 4 % 3 == 1 ? 3 : 2.5); }
 	} else if (looks % (looks < 120 ? 2 : 10) == 0)
-		for (int i = 0; i < 9; i++) { double x = tile % 3 * 480., y = tile / 3 * 270.; tile = (tile + 1) % 9; if (x + 100 > skip0 && x + 860 < skip1) continue; closer(x, y); break; }
+		for (int i = 0; i < 9; i++) { double x = tile % 3 * 480., y = tile / 3 % 3 * 270.; int turn = tile / 9; tile = (tile + 1) % 27; if (x + 100 > skip0 && x + 860 < skip1) continue; closer(x + 480, y + 270, turn == 0 ? 2 : turn == 1 ? 2.4 : 1.7); break; }
 	auto right = [&](const Text &t, int n) { return t.conf > .75f && (int)t.s.size() == n && t.s.find_first_not_of("0123456789") == std::string::npos; };       // a reel that's turning gives a wrong count or a low score
+	// All players have the same reels. So with one row known, two digits of another row are enough to try the whole number there
+	Reels ref; ref.n = 0; for (auto &r : reels) if (r.good > 5 && r.good > .5 * r.tries && r.n > ref.n) ref = r;
+	if (ref.n) {
+		std::vector<Reels> tests;
+		for (auto &d : dots) for (auto &e : dots) {
+			double w = e.x - d.x; int k = (int)std::lround(w / ref.dx); if (k < 1 || k >= ref.n || std::abs(w / k - ref.dx) > .12 * ref.dx || std::abs(e.y - d.y) > .25 * w || std::abs(d.h - ref.h) > .45 * ref.h || std::abs(e.h - ref.h) > .45 * ref.h) continue;
+			for (int i = 0; i + k < ref.n; i++) {
+				Reels a; a.dx = w / k; a.dy = (e.y - d.y) / k; a.x = d.x - a.dx * i; a.y = d.y - a.dy * i; a.h = ref.h; a.n = ref.n; a.seen = 2; a.last = looks; bool ok = true;
+				for (auto &r : reels) if (r.n >= ref.n) { double at = (a.x + a.dx * (a.n - 1) / 2 - r.x) / r.dx; if (at > -1 && at < r.n) { if (std::abs(a.y + a.dy * (a.n - 1) / 2 - r.y - r.dy * at) < 1.2 * r.h) ok = false; else if (r.good > 5 && std::abs(a.x - r.x) > .6 * r.dx) ok = false; } }      // that row is known, or this one doesn't line up with the row above or below
+				if (ok) tests.push_back(a);
+			}
+		}
+		Reels win; float top = .95f; size_t N = tests.size();
+		for (size_t i = 0; i < std::min<size_t>(N, 12); i++) { auto &a = tests[tested++ % N]; Text t = readReels(px, stride, a); if (right(t, a.n) && t.conf > top) { top = t.conf; win = a; } }
+		if (top > .95f) {
+			reels.erase(std::remove_if(reels.begin(), reels.end(), [&](const Reels &r) { return r.n < win.n && std::abs(r.y - win.y) < 1.5 * win.h && r.x > win.x - win.dx && r.x < win.x + win.dx * win.n; }), reels.end()); reels.push_back(win);
+		}
+	}
 	for (auto &r : reels) if (r.seen > 1) {
 		for (int side = 0; side < 2 && r.good > 5 && r.n < 7 && (!r.fixed || r.n < most); side++) {      // is there one more digit at either end?
 			if (r.looked[side] >= 60 && looks % 20) continue;
