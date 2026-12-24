@@ -1,5 +1,5 @@
 // Test tool: runs the engine on a video file through ffmpeg and prints what it finds.
-// pinball_cli DATA_DIR VIDEO [SECONDS, 0 for all] [gpu|cpu] [START_SECOND] [HEATMAP_FILE, one JSON line per drain] [TRAIL_FILE, one line per frame]
+// pinball_cli DATA_DIR VIDEO [SECONDS, 0 for all] [gpu|cpu] [START_SECOND] [HEATMAP_FILE, one JSON line per drain] [TRAIL_FILE, one line per frame] [NUDGE_FILE, how far the game moved in each frame, in inches]
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
@@ -27,6 +27,7 @@ int wmain(int c, wchar_t **v) {
 	if (!pv::Engine::loadRuntime(d, err)) { printf("%s\n", err.c_str()); return 2; }
 	pv::Engine e(v[1], c < 5 || std::wstring(v[4]) != L"cpu"); e.onEvent = [](const pv::Event &x) { printf("%s %.2f %s\n", x.type.c_str(), x.t, x.side.c_str()); };
 	FILE *hf = c > 6 ? _wfopen(v[6], L"wb") : nullptr; std::vector<uint8_t> z; e.heatOn = !!hf; if (hf) e.onHeat = [&](const std::string &j) { fprintf(hf, "%s\n", j.c_str()); printf("heatmap %.200s\n", j.c_str()); };
+	if (FILE *nf = c > 8 ? _wfopen(v[8], L"wb") : nullptr) e.nudge.trace = [nf](double t, double x, double y, double a) { fprintf(nf, "%.3f %.4f %.4f %.2f\n", t, x, y, a); };
 	FILE *tf = c > 7 ? _wfopen(v[7], L"wb") : nullptr;
 	std::wstring cmd = L"ffmpeg -v quiet -threads 3 -ss " + std::wstring(c > 5 ? v[5] : L"0") + L" -i \"" + std::wstring(v[2]) + L"\" -vf \"fps=60,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:0:0\" -f rawvideo -pix_fmt bgra -";
 	FILE *p = _wpopen(cmd.c_str(), L"rb"); std::vector<uint8_t> f(1920 * 1080 * 4), a(960 * 540 * 4), b; int n = 0, lim = c > 3 ? _wtoi(v[3]) * 60 : 0; auto t0 = std::chrono::steady_clock::now();
@@ -42,5 +43,5 @@ int wmain(int c, wchar_t **v) {
 	_pclose(p); e.finish(); if (hf) fclose(hf);
 	for (auto &q : e.arms()) printf("arm %.0f %.0f L%.0f %s\n", q.p.x, q.p.y, q.L, q.moves ? "moves" : "still");
 	FILETIME q0, q1, k, u; GetProcessTimes(GetCurrentProcess(), &q0, &q1, &k, &u); double cpu = (((uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 1e7;
-	printf("stats %s\nframes %d %s ball %.1fms flippers %.1fms text %.0fms field %.1fms took %.0fs cpu %.0fs\n", e.stats().json(2).c_str(), n, e.device.c_str(), e.msCrop, e.msWide, e.msText, e.msField(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), cpu);
+	printf("stats %s\nframes %d %s ball %.1fms flippers %.1fms text %.0fms field %.1fms nudge %.2fms took %.0fs cpu %.0fs\n", e.stats().json(2).c_str(), n, e.device.c_str(), e.msCrop, e.msWide, e.msText, e.msField(), e.msNudge, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), cpu);
 }

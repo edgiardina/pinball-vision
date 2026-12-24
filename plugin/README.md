@@ -39,6 +39,7 @@ Add a text source and give it one of these names. The plugin writes the value in
 | `pinball.points_per_minute`, `pinball.points_per_minute_this_ball` | Points for each minute of play |
 | `pinball.points_per_flip` | Points for each flip |
 | `pinball.ball_saves` | Number of balls that the game returned |
+| `pinball.nudges`, `pinball.nudges_this_ball` | Number of firm nudges |
 | `pinball.flips_left`, `pinball.flips_right`, `pinball.flips` | Number of flips |
 | `pinball.flips_this_ball`, `pinball.flips_last_ball` | Flips for one ball |
 | `pinball.ball_seconds` | Seconds of play on this ball |

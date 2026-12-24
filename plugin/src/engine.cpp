@@ -80,7 +80,7 @@ std::string Net::meta(const char *key) {
 
 // ---- Stats --------------------------------------------------------------------------------------------------------
 int Tally::drainTotal() const { int n = 0; for (auto &d : drains) n += d.second; return n; }
-void Tally::add(const Tally &o, int s) { flipsL += s * o.flipsL; flipsR += s * o.flipsR; saves += s * o.saves; points += s * o.points; play += s * o.play; for (auto &d : o.drains) drains[d.first] += s * d.second; }
+void Tally::add(const Tally &o, int s) { flipsL += s * o.flipsL; flipsR += s * o.flipsR; saves += s * o.saves; nudges += s * o.nudges; points += s * o.points; play += s * o.play; for (auto &d : o.drains) drains[d.first] += s * d.second; }
 void Stats::each(const std::function<void(Tally &)> &f) { f(ballT); f(players[player]); f(game); f(all); }
 static std::string commas(long long v) { auto s = std::to_string(v); for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, ","); return s; }
 std::string Stats::json(int show) const {
@@ -95,7 +95,7 @@ std::string Stats::json(int show) const {
 	  << ",\"score\":\"" << (score >= 0 ? commas(score) : "") << "\",\"player\":" << player << ",\"ball\":" << ball
 	  << ",\"points\":\"" << commas(t.points) << "\",\"points_per_minute\":\"" << commas(ppm(t)) << "\",\"points_per_minute_this_ball\":\"" << commas(ppm(ballT)) << "\",\"points_per_flip\":\"" << commas(f ? t.points / f : 0) << "\",\"play_seconds\":" << (int)t.play
 	  << ",\"flips_left\":" << t.flipsL << ",\"flips_right\":" << t.flipsR << ",\"flips\":" << f << ",\"flips_this_ball\":" << ballT.flipsL + ballT.flipsR << ",\"flips_last_ball\":" << lastBallFlips
-	  << ",\"last_drain\":\"" << lastDrain << "\",\"ball_saves\":" << t.saves << ",\"drains\":" << n << ",\"drains_left\":" << l << ",\"drains_center\":" << c << ",\"drains_right\":" << r << ",\"drains_other\":" << n - l - c - r
+	  << ",\"last_drain\":\"" << lastDrain << "\",\"nudges\":" << t.nudges << ",\"nudges_this_ball\":" << ballT.nudges << ",\"ball_saves\":" << t.saves << ",\"drains\":" << n << ",\"drains_left\":" << l << ",\"drains_center\":" << c << ",\"drains_right\":" << r << ",\"drains_other\":" << n - l - c - r
 	  << ",\"drain_left_pct\":" << pct(l) << ",\"drain_center_pct\":" << pct(c) << ",\"drain_right_pct\":" << pct(r);
 	auto quoted = [](const std::string &s) { std::string q = "\""; for (char c : s) if ((unsigned char)c >= 32) { if (c == '"' || c == '\\') q += '\\'; q += c; } return q + "\""; };
 	auto name = [&](int p) { auto i = this->names.find(p); return i == this->names.end() ? std::string() : i->second; };
@@ -141,6 +141,11 @@ Engine::Engine(const std::wstring &d, bool g) : dir(d), gpu(g) {
 	wide = std::make_unique<Net>(dir + L"\\flippers.onnx", 3, 544, 960, gpu);
 	trails = std::make_unique<Trail>(); heat = std::make_unique<Heat>(dir, gpu); heat->trails = trails.get();
 	device = wide->onGpu ? "GPU" : "CPU";
+	nudge.onNudge = [this](double at, double inches) {
+		if (!playing(at)) return;                                              // people also shove a game between balls
+		{ std::lock_guard<std::mutex> l(mx); nudgeTimes.push_back(at); if (nudgeTimes.size() > 100) nudgeTimes.pop_front(); st.each([](Tally &a) { a.nudges++; }); }
+		char b[16]; snprintf(b, 16, "%.2f", inches); emit("nudge", b, at);
+	};
 	state.onChange = [this](GameState::Phase p, double t) { if (p == GameState::Over) { unsave(t); emit("over", "", t); } else if (p == GameState::Playing) emit("goes on", "", t); };
 }
 Engine::~Engine() = default;
@@ -305,7 +310,7 @@ void Engine::flip(int side, double t) {
 	for (double q : r) if (std::abs(t - q) < .1) return;                         // two flippers on one button count once
 	r.push_back(t); while (r.size() > 400) r.pop_front();
 	{ st.each([&](Tally &a) { (side ? a.flipsR : a.flipsL)++; }); }
-	lk.unlock(); state.flip(t);
+	lk.unlock(); state.flip(t); nudge.flip(t);
 	emit("flip", side ? "right" : "left", t);
 }
 
@@ -322,6 +327,7 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 	std::vector<Pt> weak;
 	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .15f) (o[i] > .3f ? d : weak).push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
 	readFlippers(grays.back().g, t);
+	{ if (gen != lightGen) nudge.reset(); double n0 = nowMs(); nudge.feed(grays.back().g.data(), W, H, std::max(left.L, right.L) / sx, t); msNudge += (nowMs() - n0 - msNudge) * .05; }
 	{
 		if (gen != lightGen) { light.reset(); tint.reset(); lightGen = gen; }
 		double cx = ((left.p.x + right.p.x) / 2 - bx.x) / sx, cy = ((left.p.y + right.p.y) / 2 - bx.y) / sy, l = std::max(left.L, right.L) / sx;
@@ -482,7 +488,8 @@ void Engine::newBall(double since) {
 	std::lock_guard<std::mutex> l(mx); heat->ballEnd(since, st.player, st.ball); int f[2] = {0, 0}; for (int i = 0; i < 2; i++) for (double q : recent[i]) f[i] += q > since + .5;
 	int was = st.ballT.flipsL + st.ballT.flipsR; f[0] = std::min(f[0], st.ballT.flipsL); f[1] = std::min(f[1], st.ballT.flipsR);
 	if (was - f[0] - f[1] > 0) st.lastBallFlips = was - f[0] - f[1];
-	st.ballT = Tally(); st.ballT.flipsL = f[0]; st.ballT.flipsR = f[1];
+	int k = 0; for (double q : nudgeTimes) k += q > since + .5; k = std::min(k, st.ballT.nudges);
+	st.ballT = Tally(); st.ballT.flipsL = f[0]; st.ballT.flipsR = f[1]; st.ballT.nudges = k;
 }
 
 // Whole screen, 1920x1080, about twice a second. Safe to call from another thread than the other feeds.
