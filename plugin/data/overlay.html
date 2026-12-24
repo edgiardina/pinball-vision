@@ -16,12 +16,15 @@ because the script fills them in. After a change, open the source's properties i
 #s{display:none;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--line)}#sc{font-size:50px;line-height:1.05;margin:2px 0 8px}
 .off{display:none!important}.r+.r{margin-top:4px}#pl{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#sh{flex:none;margin-left:12px}
 #all{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr auto auto;gap:6px 18px;font-size:19px}#all .k{font-size:15px}#all b{font:inherit;text-align:right}#all .n{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#all .up{color:var(--highlight)}
+#ev{display:flex;align-items:center;gap:10px;height:0;opacity:0;overflow:hidden;transition:height .35s,margin .35s,opacity .35s}#ev.on{height:34px;margin-top:12px;opacity:1}
+#ev i{flex:none;width:12px;height:12px;margin-left:8px;border-radius:50%;background:var(--accent)}#ev.on i{animation:p 1.1s ease-out infinite}@keyframes p{0%{box-shadow:0 0 0 0 var(--accent)}100%{box-shadow:0 0 0 10px transparent}}
+#ev span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#ev b{flex:none;font:inherit;font-size:16px;padding:4px 10px;border-radius:4px;background:var(--tile);color:var(--highlight);opacity:0;transform:translateX(12px);transition:opacity .3s,transform .3s}#ev b.on{opacity:1;transform:none}
 </style>
 <div id="c"><div id="s"><div class="r"><span id="pl"></span><span class="k" id="sh"></span></div><div id="sc"></div><div class="r" data-p="ppm"><span class="k">Points per minute</span><span id="pm"></span></div><div class="r" data-p="ppf"><span class="k">Points per flip</span><span id="pf"></span></div></div><div class="f" data-p="flips"><div><span class="k">Left flips</span><span class="big" id="fl">0</span></div><div><span class="k">Right flips</span><span class="big" id="fr">0</span></div><div><span class="k">Flips this ball</span><span class="big" id="tb">0</span></div></div>
 <div class="k" id="dn" data-p="drains">Total drains: 0</div><div class="b" data-p="drains"><div id="L"><i></i><b>0</b><em>0%</em><span>Left outlane</span></div><div id="C"><i></i><b>0</b><em>0%</em><span>Center</span></div><div id="R"><i></i><b>0</b><em>0%</em><span>Right outlane</span></div></div>
-<div class="r" data-p="last"><span class="k">Last drain</span><span id="ld">None yet</span></div><div class="r" data-p="time"><span class="k">Time on this ball</span><span id="bt"></span></div><div class="r" data-p="saves"><span class="k">Ball saves</span><span id="sv"></span></div><div class="r" data-p="nudges"><span class="k">Nudges</span><span id="nu"></span></div><div id="all" data-p="players"></div></div>
+<div class="r" data-p="last"><span class="k">Last drain</span><span id="ld">None yet</span></div><div class="r" data-p="time"><span class="k">Time on this ball</span><span id="bt"></span></div><div class="r" data-p="saves"><span class="k">Ball saves</span><span id="sv"></span></div><div class="r" data-p="nudges"><span class="k">Nudges</span><span id="nu"></span></div><div id="all" data-p="players"></div><div id="ev"><i></i><span id="et"></span><b id="er">Replay available</b></div></div>
 <script>
-const $=i=>document.getElementById(i);let n=0;
+const $=i=>document.getElementById(i);let n=-1,until=0;
 // The Appearance settings from the plugin. Only the ones that were changed are in here
 const root=document.documentElement.style,put=(k,v)=>v?root.setProperty(k,v):root.removeProperty(k);
 const applyLook=l=>{const b=l.background||'#14171c',t=l.text||'#f5f1e6',mix=p=>(l.background||l.text)&&`color-mix(in srgb,${t} ${p}%,${b})`;
@@ -37,5 +40,9 @@ $('all').replaceChildren(...[['','k'],['Score','k'],['Drains','k']].map(([t,c])=
 $('fl').textContent=s.flips_left;$('fr').textContent=s.flips_right;$('tb').textContent=s.flips_this_ball;$('dn').textContent='Total drains: '+s.drains+(s.drains_other?' ('+s.drains_other+' between flippers or unknown)':'')+(s.ball_saves&&!on.includes('saves')?', saved: '+s.ball_saves:'');
 for(const [i,p,c] of [['L',s.drain_left_pct,s.drains_left],['C',s.drain_center_pct,s.drains_center],['R',s.drain_right_pct,s.drains_right]]){$(i).querySelector('b').textContent=c;$(i).querySelector('em').textContent=p+'%';$(i).querySelector('i').style.height=p+'%'}
 const d=s.last_drain;$('ld').textContent={'left outlane':l.left,center:l.center,'right outlane':l.right}[d]||(d?d[0].toUpperCase()+d.slice(1):'None yet');
-if(s.drains>n){const b={'left outlane':'L',center:'C','right outlane':'R'}[d];if(b){$(b).classList.remove('hit');void $(b).offsetWidth;$(b).classList.add('hit')}}n=s.drains});
+// The line that says a drain was counted: 8 seconds, or for as long as its replay can be played
+const total=s.drains_all??s.drains,drained=n>=0&&total>n;      // not s.drains, that one changes with the player too
+if($('ev')){if(drained){until=Date.now()+8000;$('et').textContent=({'left outlane':l.left,center:l.center,'right outlane':l.right}[d])||(!d||d==='unknown'?'Drain':d[0].toUpperCase()+d.slice(1)+(d.startsWith('between')?'':' drain'))}
+if(total<n)until=0;const ready=until>0&&!!s.replay_ready;$('er').classList.toggle('on',ready);if(!ready&&Date.now()>until)until=0;$('ev').classList.toggle('on',until>0)}
+if(drained){const b={'left outlane':'L',center:'C','right outlane':'R'}[d];if(b){$(b).classList.remove('hit');void $(b).offsetWidth;$(b).classList.add('hit')}}n=total});
 </script>

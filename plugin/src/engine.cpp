@@ -43,9 +43,12 @@ bool Engine::loadRuntime(const std::wstring &d, std::string &err) {
 	return true;
 }
 
+static std::mutex modelMx; static std::map<std::wstring, std::weak_ptr<Model>> models;      // several filters in one OBS use the same models
 Net::Net(const std::wstring &file, int c, int h, int w, bool gpu, std::map<std::string, int> dims) : shape{1, c, h, w}, in((size_t)c * h * w), c(c), h(h), w(w) {
 	if (dims.empty()) dims = {{"h", h}, {"w", w}};
-	for (int tryGpu = gpu; tryGpu >= 0 && !s; tryGpu--) {
+	std::wstring key = file + (gpu ? L"|gpu" : L"|cpu"); for (auto &d : dims) key += L"|" + std::to_wstring(d.second);
+	std::lock_guard<std::mutex> l(modelMx); if ((m = models[key].lock())) { onGpu = m->onGpu; run(); return; }
+	for (int tryGpu = gpu; tryGpu >= 0 && !m; tryGpu--) {
 		try {
 			Ort::SessionOptions o;
 			for (auto &d : dims) o.AddFreeDimensionOverrideByName(d.first.c_str(), d.second);         // fixed sizes let DirectML compile the whole graph
@@ -58,24 +61,27 @@ Net::Net(const std::wstring &file, int c, int h, int w, bool gpu, std::map<std::
 				Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, (const void **)&dml));
 				Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(o, 0));
 			} else o.SetIntraOpNumThreads(4);
-			s = std::make_unique<Ort::Session>(*env, file.c_str(), o);
-			Ort::AllocatorWithDefaultOptions al; inName = s->GetInputNameAllocated(0, al).get(); outName = s->GetOutputNameAllocated(0, al).get();
-			onGpu = tryGpu;
+			m = std::make_shared<Model>(); m->s = std::make_unique<Ort::Session>(*env, file.c_str(), o);
+			Ort::AllocatorWithDefaultOptions al; m->in = m->s->GetInputNameAllocated(0, al).get(); m->out = m->s->GetOutputNameAllocated(0, al).get();
+			onGpu = m->onGpu = tryGpu;
 			run();                                                       // first run is slow, get it out of the way
-		} catch (const Ort::Exception &) { s.reset(); if (!tryGpu) throw; }
+		} catch (const Ort::Exception &) { m.reset(); if (!tryGpu) throw; }
 	}
+	models[key] = m;
 }
 void Net::run() {
 	auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 	auto x = Ort::Value::CreateTensor<float>(mem, in.data(), in.size(), shape.data(), 4);
-	const char *a[] = {inName.c_str()}, *b[] = {outName.c_str()};
-	auto y = s->Run(Ort::RunOptions{nullptr}, a, &x, 1, b, 1);
+	const char *a[] = {m->in.c_str()}, *b[] = {m->out.c_str()};
+	std::unique_lock<std::mutex> l(m->mx, std::defer_lock); if (m->onGpu) l.lock();      // DirectML can't run one model from two threads at once
+	auto y = m->s->Run(Ort::RunOptions{nullptr}, a, &x, 1, b, 1);
+	if (l.owns_lock()) l.unlock();
 	auto info = y[0].GetTensorTypeAndShapeInfo(); outShape = info.GetShape();
 	if (outShape.size() == 4) oc = (int)outShape[1], oh = (int)outShape[2], ow = (int)outShape[3];
 	const float *p = y[0].GetTensorData<float>(); out.assign(p, p + info.GetElementCount());
 }
 std::string Net::meta(const char *key) {
-	Ort::AllocatorWithDefaultOptions al; auto v = s->GetModelMetadata().LookupCustomMetadataMapAllocated(key, al); return v ? v.get() : "";
+	Ort::AllocatorWithDefaultOptions al; auto v = m->s->GetModelMetadata().LookupCustomMetadataMapAllocated(key, al); return v ? v.get() : "";
 }
 
 // ---- Stats --------------------------------------------------------------------------------------------------------
@@ -104,7 +110,7 @@ std::string Stats::json(int show) const {
 		auto a = players.find(p); auto b = scores.find(p); if (a == players.end() && b == scores.end()) continue; const Tally &w = a == players.end() ? none : a->second;
 		o << (first ? "" : ",") << "{\"player\":" << p << ",\"name\":" << quoted(name(p)) << ",\"score\":\"" << (b == scores.end() ? "" : commas(b->second)) << "\",\"points_per_minute\":\"" << commas(ppm(w)) << "\",\"flips\":" << w.flipsL + w.flipsR << ",\"drains\":" << w.drainTotal() << ",\"play_seconds\":" << (int)w.play << "}"; first = false;
 	}
-	o << "],\"ball_seconds\":" << (int)ballT.play << "}";
+	o << "],\"drains_all\":" << all.drainTotal() << ",\"ball_seconds\":" << (int)ballT.play << "}";      // drains_all goes up with each drain, whatever "show" is
 	return o.str();
 }
 

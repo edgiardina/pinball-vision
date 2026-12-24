@@ -162,6 +162,8 @@ Use the check boxes below **Show on the stats overlay** to select the parts of t
 - **Nudges**: how many times the game moved from a firm nudge
 - **All players**: the score and the drains of each player. This part shows after two players have a turn.
 
+When the plugin counts a drain, a line at the bottom of the overlay shows the type of drain for 8 seconds. If you selected **Drain replay**, the line also shows "Replay available" when the replay is ready. The line then stays until you play the replay, or until 30 seconds after the drain. If the replay plays without a hotkey, "Replay available" does not show.
+
 If the overlay needs more space, the plugin increases the height of the **Pinball stats** source.
 
 ### Nudges

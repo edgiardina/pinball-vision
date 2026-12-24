@@ -244,7 +244,7 @@ static void work(Filter *f) {
 	e->onHeat = [f](const std::string &j) { if (!f->leads) return; { std::lock_guard<std::mutex> l(lastMx); lastHeat = j; remember(f); } { std::lock_guard<std::mutex> l(f->autoMx); f->autoHeat = j; f->heatAt = f->drainAt; } showAuto(f); };
 	f->screenTh = std::thread(readScreen, f, e.get()); f->fieldTh = std::thread(readField, f, e.get()); f->tapeTh = std::thread(runTape, f, e.get());
 	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); std::lock_guard<std::mutex> l2(f->fdMx); std::lock_guard<std::mutex> l3(f->tpMx); f->stop = true; } f->scCv.notify_all(); f->tpCv.notify_all(); f->tapeTh.join(); f->fdCv.notify_all(); f->screenTh.join(); f->fieldTh.join(); } } join{f};
-	f->ok = true; std::string last; double lastSend = -10, lastLog = 0, play = 0, rose = 0, limit = 1e18; bool tail = false, heatWanted = false;
+	f->ok = true; std::string last; double lastSend = -10, lastLog = 0, play = 0, rose = 0, limit = 1e18; bool tail = false, heatWanted = false; double shown = -1;      // shown = the drain whose replay has been played
 	for (;;) {
 		Frame fr;
 		{ std::unique_lock<std::mutex> l(f->mx); f->cv.wait(l, [&] { return f->stop || !f->q.empty(); }); if (f->stop) break; fr = std::move(f->q.front()); f->q.pop_front(); }
@@ -252,6 +252,8 @@ static void work(Filter *f) {
 		try { if (fr.wide) e->feedWide(fr.px.data(), fr.stride, fr.t); else e->feedCrop(fr.px.data(), fr.stride, fr.t, fr.gen); }
 		catch (const std::exception &x) { blog(LOG_ERROR, "[pinball-vision] stopped: %s", x.what()); f->ok = false; std::lock_guard<std::mutex> l(f->boxMx); f->status = std::string("Stopped: ") + x.what(); return; }
 		auto s = e->stats(); auto j = s.json(f->show); { std::string p; int k = 0; for (auto &q : PARTS) if (f->parts >> k++ & 1) p += (p.empty() ? "" : " ") + std::string(q.key); j.insert(j.size() - 1, ",\"parts\":\"" + p + "\""); std::lock_guard<std::mutex> l(f->boxMx); j.insert(j.size() - 1, ",\"look\":" + f->look); }
+		// For the overlay's "Replay available". Not when the replay plays by itself anyway
+		{ std::lock_guard<std::mutex> l(f->autoMx); if (pv::replayPlaying()) shown = f->drainAt; bool can = f->after != 1 && f->replayOn && f->drainAt >= 0 && f->replayAt == f->drainAt && shown != f->drainAt && fr.t - f->drainAt < 30; j.insert(j.size() - 1, can ? ",\"replay_ready\":true" : ",\"replay_ready\":false"); }
 		{ std::lock_guard<std::mutex> l(f->boxMx); f->box = e->box(); { pv::Box c = f->gold ? e->upCard() : pv::Box(); if (std::abs(c.x - f->card.x) > 8 || std::abs(c.y - f->card.y) > 8 || !c.w != !f->card.w) f->cardSince = fr.t; else if (c.w) c = std::abs(c.w - f->card.w) + std::abs(c.h - f->card.h) < 12 ? f->card : c; f->card = c; } f->fieldBox = e->fieldBox(); f->wholeBox = f->replayOn ? e->wholeBox() : pv::Box(); if (s.ready) f->status = "Watching " + std::to_string(s.flippers) + " flippers on the " + e->device; }
 		if ((j != last && fr.t - lastSend > .1) || fr.t - lastSend > 2) {
 			if (lead(f, (s.ready ? 2 : 0) + (s.score >= 0 ? 1 : 0))) {
