@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include "light.h"
 #include "state.h"
 
 namespace pv {
@@ -23,7 +24,7 @@ struct Arm { V2 p, low, high; double L = 0, rest = 0, up = 0, score = 0; int n =
 struct Pt { double f, x, y, s; int idx; };
 struct Spot { double t, x, y; bool low; };                                    // where the ball was, low = seen by the every-frame tracker at the flippers
 struct Track { std::vector<Pt> q; bool judged = false, ball = false; };     // ball = it moved like one, or is where one stopped
-struct Event { std::string type, side; double t = 0; int player = 0; };                          // type: "flip", "drain", "ready", "lost", and "over" or "goes on" for the drain at `t`
+struct Event { std::string type, side; double t = 0; int player = 0; };                          // type: "flip", "drain", "ready", "lost", "over" or "goes on" for the drain at `t`, and "save light" with side "on" or "off"
 
 struct Tally { int flipsL = 0, flipsR = 0, saves = 0; std::map<std::string, int> drains; long long points = 0; double play = 0; int drainTotal() const; void add(const Tally &o, int sign = 1); };
 struct Stats {
@@ -65,7 +66,7 @@ public:
 	double msField() const;
 	double msCrop = 0, msWide = 0, msText = 0;                                           // running averages
 	std::string device;
-	GameState state; int shownPlayer = 0, shownBall = 0;
+	GameState state; SaveLight light; int shownPlayer = 0, shownBall = 0, lightGen = -1;
 
 private:
 	struct Watch;                                                            // per-flipper up/down reader

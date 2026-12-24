@@ -121,7 +121,7 @@ After a drain, wait approximately 5 seconds. Then push the key. Push it again to
 
 If you want them to show without a hotkey, open the plugin settings. Set **After a drain** to **Play the replay** or **Show the heatmap**.
 
-The plugin then waits until the ball is over. If a ball save returns the ball, or if the ball continues to move, the replay and the heatmap do not show. The wait is usually 6 seconds or less from the drain. The hotkeys do not wait for this.
+The plugin then waits until the ball is over. If a ball save returns the ball, or if the ball continues to move, the replay and the heatmap do not show. The plugin also looks for the ball save light between the flippers. If that light flashes when the ball drains, the replay and the heatmap do not show. The wait is usually 6 seconds or less from the drain. The hotkeys do not wait for this.
 
 Some drains do not have a replay, because the plugin did not see the ball for a sufficient time. Then the key does nothing.
 
@@ -201,6 +201,7 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 - Some games do not show who is up in a way that the plugin can read. Then the gold border and the player names do not show.
 - During multiball, a drain counts only if no ball stays in play.
 - The plugin does not see each ball save. A saved ball can count as a drain.
+- The plugin finds the ball save light only if it is near the tips of the flippers. Some games have it in a different position.
 - If the next ball starts very quickly, or if the next player tries the flippers immediately, the automatic replay or heatmap can stay off. Use the hotkey.
 - Without a DirectX 12 graphics card, the plugin is too slow for a 60 fps video.
 

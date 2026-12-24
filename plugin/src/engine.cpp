@@ -321,6 +321,13 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 	std::vector<Pt> weak;
 	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .15f) (o[i] > .3f ? d : weak).push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
 	readFlippers(grays.back().g, t);
+	{
+		bool was = light.flashing(); if (gen != lightGen) { light.reset(); lightGen = gen; }
+		double cx = ((left.p.x + right.p.x) / 2 - bx.x) / sx, cy = ((left.p.y + right.p.y) / 2 - bx.y) / sy;
+		light.feed([&](int x, int y) { size_t i = (size_t)y * W + x; return std::max({in[i], in[i + P], in[i + 2 * P]}); }, W, H, cx, cy, std::max(left.L, right.L) / sx, t);
+		if (light.flashing()) state.saveLight(light.last);
+		if (light.flashing() != was) emit("save light", was ? "off" : "on", t);
+	}
 	link(d, f); extend(weak, f); cropN++; if (inPlay(f)) { ballSeen = t; state.ball(t); } if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
 	if (cropN % 6 == 0) { judge(f, false); state.tick(t); }
 	if (cropN % 12 == 0 && heatOn) {                                           // a returned ball shows up here before it's back at the flippers

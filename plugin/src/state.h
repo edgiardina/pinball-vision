@@ -17,6 +17,7 @@ public:
 	void saved(double t) { set(Saved, t, false); tell(Saved, t); }
 	void display(double t) { note(signs, t); }                              // bonus, next ball, next player
 	void saveText(double t) { note(backs, t); }                             // the display says something about a save
+	void saveLight(double t) { note(lights, t); }                           // the ball save light blinks
 	void flip(double t) { note(flips, t); }
 	void ball(double t) { note(balls, t); std::lock_guard<std::mutex> l(mx); if (p != Drained && !(p == Over && t < at + 1)) p = Playing; }
 	void tick(double now) {
@@ -26,6 +27,7 @@ public:
 			if (p == Drained) {
 				double end = missed ? now : at + QUIET;
 				if (!missed && any(signs, at + .5, now)) q = Over;
+				else if (any(lights, at - GRACE, at + .5)) q = Playing;                                                    // only before the drain, the next ball gets its own ball save
 				else if (any(flips, at + 2.8, end) || any(balls, at + 1, end) || any(backs, at - 1, end)) q = Playing;     // players do flip right after a drain, but rarely 3 seconds later
 				else if (now >= at + QUIET) q = Over;
 				if (q != p) open = q == Playing;
@@ -36,13 +38,13 @@ public:
 		tell(q, t);
 	}
 private:
-	static constexpr double QUIET = 6;
+	static constexpr double QUIET = 6, GRACE = 3.5;                         // games still save a ball for a few seconds after the light goes out
 	using List = std::deque<double>;
 	static bool any(const List &l, double a, double b) { for (double t : l) if (t >= a && t <= b) return true; return false; }
 	void note(List &l, double t) { std::lock_guard<std::mutex> g(mx); l.push_back(t); while (l.size() > 600) l.pop_front(); }
 	void set(Phase q, double t, bool m) { std::lock_guard<std::mutex> l(mx); p = q; at = t; missed = m; open = false; }
 	void tell(Phase q, double t) { if (onChange) onChange(q, t); }
 	mutable std::mutex mx; Phase p = Waiting; double at = -1e9; bool missed = false, open = false;
-	List signs, backs, flips, balls;
+	List signs, backs, lights, flips, balls;
 };
 }
