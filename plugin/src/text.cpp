@@ -161,6 +161,7 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 			if ((b == 0 || !isalpha((unsigned char)u[b - 1])) && k < u.size() && u[k] >= '1' && u[k] <= '5' && k + 1 == u.size()) { int v = u[k] - '0'; bn = v == bc ? bn + 1 : 1; bc = v; if (bn >= 2 && v != ball) { ball = v; if (onEvent) onEvent("ball", t); } }
 			if ((u.find("BALLSAVED") != std::string::npos || u.find("SAVEUSED") != std::string::npos) && t - savedT > 6) { savedT = t; if (onEvent) onEvent("saved", t); }
 		}
+		if (x.conf > .7f && u.find("SAVE") != std::string::npos) { if (t - saveT > 10 && onEvent) onEvent("savetext", t); saveT = t; }     // words that are always up don't count
 		if ((u == "BONUS" || u == "TOTALBONUS" || u == "ENDOFBALLBONUS" || u == "BONUSTOTAL" || u == "BALLBONUS") && x.h > 22) { bonusN = t - bonusSeen < 1.6 ? bonusN + 1 : 1; bonusSeen = t; if (bonusN == 2 && t - bonusT > 12) { bonusT = t; endedSince = drained = true; endT = t; if (onEvent) onEvent("bonus", t); } }
 		if (x.conf < .6f) continue; std::string d; bool ok = true; for (char c : x.s) { if (isdigit((unsigned char)c)) d += c; else if (!strchr(",. :'", c)) ok = false; }
 		size_t dot = x.s.rfind('.'); if (!ok || d.size() < 2 || d.size() > 11 || (dot != std::string::npos && x.s.size() - dot - 1 < 3 && x.s.size() - dot - 1 > 0)) continue;

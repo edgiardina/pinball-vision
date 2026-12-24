@@ -121,6 +121,8 @@ After a drain, wait approximately 5 seconds. Then push the key. Push it again to
 
 If you want them to show without a hotkey, open the plugin settings. Set **After a drain** to **Play the replay** or **Show the heatmap**.
 
+The plugin then waits until the ball is over. If a ball save returns the ball, or if the ball continues to move, the replay and the heatmap do not show. The wait is usually 6 seconds or less from the drain. The hotkeys do not wait for this.
+
 Some drains do not have a replay, because the plugin did not see the ball for a sufficient time. Then the key does nothing.
 
 The replay keeps the last 10 seconds of the playfield in memory. This uses a maximum of 120 MB. The heatmap and the replay also use more of your graphics card. If you do not add them, the plugin does not do this work.
@@ -198,6 +200,8 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 - Some games show the current player in one large score display. On these games, a change of player can look like a new game and set the "This game" stats to zero.
 - Some games do not show who is up in a way that the plugin can read. Then the gold border and the player names do not show.
 - During multiball, a drain counts only if no ball stays in play.
+- The plugin does not see each ball save. A saved ball can count as a drain.
+- If the next ball starts very quickly, the automatic replay or heatmap can stay off. Use the hotkey.
 - Without a DirectX 12 graphics card, the plugin is too slow for a 60 fps video.
 
 ## If there is a problem

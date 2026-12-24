@@ -41,7 +41,7 @@ struct Filter {
 	std::thread screenTh; std::mutex scMx; std::condition_variable scCv; Frame scFrame; bool scFull = false;   // reading text takes far longer than a frame, so it gets its own thread
 	std::thread fieldTh; std::mutex fdMx; std::condition_variable fdCv; std::deque<Frame> fdQ; double lastField = -1; pv::Box fieldBox;   // the heatmap has its own thread too, and only works if a page shows it
 	std::thread tapeTh; std::mutex tpMx; std::condition_variable tpCv; std::deque<Frame> tpQ; pv::Box wholeBox; pv::Tape tape; Ring tapeRing; gs_texrender_t *tapeTr = nullptr;   // the replay, same idea
-	std::unique_ptr<pv::Event> drained; std::atomic<bool> replayOn{false}, autoReplay{false}; std::atomic<int> after{0}; std::atomic<uint64_t> tapeDropped{0}; std::atomic<double> msTape{0};   // after: 0 nothing, 1 replay, 2 heatmap
+	std::unique_ptr<pv::Event> drained; std::atomic<bool> replayOn{false}, autoReplay{false}; std::atomic<int> after{0}; std::mutex autoMx; double drainAt = -1, overAt = -2, wentOn = -4, replayAt = -3, heatAt = -3; std::string autoHeat; std::atomic<uint64_t> tapeDropped{0}; std::atomic<double> msTape{0};   // after: 0 nothing, 1 replay, 2 heatmap
 	std::atomic<int> show{2}; std::atomic<unsigned> parts{0}; std::atomic<bool> gold{false}; pv::Box card; double cardSince = 0;
 	std::thread th; std::mutex mx; std::condition_variable cv; std::deque<Frame> q; bool stop = false;
 	std::atomic<bool> wantReset{false}, ok{false}, heatInView{false}, heatRefused{false};   // a heatmap inside the watched scene would hide the game from us
@@ -133,6 +133,17 @@ static bool publish(Filter *f, const std::string &json, const char *event = "pin
 }
 
 // ---- The replay ----
+// Shows the replay or the heatmap by itself, once it's ready and we're sure the ball is over. Either can be first.
+static void showAuto(Filter *f) {
+	std::string heat; bool replay = false;
+	{
+		std::lock_guard<std::mutex> l(f->autoMx);
+		if (f->after == 1 && f->replayAt == f->overAt) { replay = true; f->replayAt = -3; }
+		if (f->after == 2 && f->heatAt == f->overAt) { heat = std::move(f->autoHeat); f->heatAt = -3; }
+	}
+	if (replay) { std::shared_ptr<pv::Replay> r; { std::lock_guard<std::mutex> l(lastMx); r = lastReplay; } if (r) { pv::playReplay(r); f->autoReplay = true; } }
+	if (!heat.empty()) publish(f, heat, "pinballHeatmap");
+}
 static void runTape(Filter *f, pv::Engine *e) {
 	SetThreadDescription(GetCurrentThread(), L"pinball-vision tape"); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); pv::Jpeg c;
 	for (;;) {
@@ -149,7 +160,7 @@ static void runTape(Filter *f, pv::Engine *e) {
 		std::string why; auto r = f->replayOn ? pv::Replay::make(f->tape, e->path(d->t - 4, d->t + .1), d->t, e->flipperLength(), e->stats().score >= 0 ? "Player " + std::to_string(d->player) : "", side, why) : nullptr;
 		{ std::lock_guard<std::mutex> l(lastMx); lastReplay = r; remember(f); }      // null too, an older drain would be the wrong one
 		if (f->replayOn) blog(LOG_INFO, "[pinball-vision] %s%s", r ? "replay ready" : "no replay, ", why.c_str());
-		if (r && f->after == 1) { pv::playReplay(r); f->autoReplay = true; }
+		if (r) { { std::lock_guard<std::mutex> l(f->autoMx); f->replayAt = d->t; } showAuto(f); }
 	}
 }
 static void replayKey(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) {
@@ -194,7 +205,10 @@ static void work(Filter *f) {
 	} catch (const std::exception &x) { err = x.what(); }
 	if (!e) { blog(LOG_ERROR, "[pinball-vision] %s", err.c_str()); std::lock_guard<std::mutex> l(f->boxMx); f->status = "Couldn't start: " + err; return; }
 	blog(LOG_INFO, "[pinball-vision] models loaded, running on the %s", e->device.c_str());
-	e->onEvent = [f](const pv::Event &x) { if (x.type == "drain" && f->leads) { std::lock_guard<std::mutex> l(lastMx); lastHeat.clear(); }
+	e->onEvent = [f](const pv::Event &x) { if (x.type == "drain") { std::lock_guard<std::mutex> l(f->autoMx); f->drainAt = x.t; f->replayAt = f->heatAt = -3; }
+		if (x.type == "goes on") { std::lock_guard<std::mutex> l(f->autoMx); f->wentOn = x.t; }
+		if (x.type == "over") { { std::lock_guard<std::mutex> l(f->autoMx); if (x.t != f->wentOn) f->overAt = x.t; } showAuto(f); }      // not after the ball seemed to come back, better no replay than one over live play
+		if (x.type == "drain" && f->leads) { std::lock_guard<std::mutex> l(lastMx); lastHeat.clear(); }
 		if (x.type == "drain" && f->replayOn) { { std::lock_guard<std::mutex> l(f->tpMx); f->drained = std::make_unique<pv::Event>(x); } f->tpCv.notify_one(); }
 		 if (x.type != "flip") blog(LOG_INFO, "[pinball-vision] %.2f %s %s", x.t, x.type.c_str(), x.side.c_str()); };
 	{ std::lock_guard<std::mutex> l(f->boxMx); f->status = "Looking for the flippers..."; }
@@ -202,7 +216,7 @@ static void work(Filter *f) {
 	pv::updateCheck(f->self); for (int i = 0; i < 100 && pv::updateState().step == pv::UpdateStep::Checking; i++) Sleep(50);
 	Sleep(200); if (pv::updateState().step == pv::UpdateStep::Available) pv::updateDownload(f->self);
 #endif
-	e->onHeat = [f](const std::string &j) { if (!f->leads) return; { std::lock_guard<std::mutex> l(lastMx); lastHeat = j; remember(f); } if (f->after == 2) publish(f, j, "pinballHeatmap"); };
+	e->onHeat = [f](const std::string &j) { if (!f->leads) return; { std::lock_guard<std::mutex> l(lastMx); lastHeat = j; remember(f); } { std::lock_guard<std::mutex> l(f->autoMx); f->autoHeat = j; f->heatAt = f->drainAt; } showAuto(f); };
 	f->screenTh = std::thread(readScreen, f, e.get()); f->fieldTh = std::thread(readField, f, e.get()); f->tapeTh = std::thread(runTape, f, e.get());
 	struct Join { Filter *f; ~Join() { { std::lock_guard<std::mutex> l(f->scMx); std::lock_guard<std::mutex> l2(f->fdMx); std::lock_guard<std::mutex> l3(f->tpMx); f->stop = true; } f->scCv.notify_all(); f->tpCv.notify_all(); f->tapeTh.join(); f->fdCv.notify_all(); f->screenTh.join(); f->fieldTh.join(); } } join{f};
 	f->ok = true; std::string last; double lastSend = -10, lastLog = 0, play = 0, rose = 0, limit = 1e18; bool tail = false;

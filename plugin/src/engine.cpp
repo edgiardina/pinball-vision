@@ -141,6 +141,7 @@ Engine::Engine(const std::wstring &d, bool g) : dir(d), gpu(g) {
 	wide = std::make_unique<Net>(dir + L"\\flippers.onnx", 3, 544, 960, gpu);
 	heat = std::make_unique<Heat>(dir, gpu);
 	device = wide->onGpu ? "GPU" : "CPU";
+	state.onChange = [this](GameState::Phase p, double t) { if (p == GameState::Over) emit("over", "", t); else if (p == GameState::Playing) emit("goes on", "", t); };
 }
 Engine::~Engine() = default;
 Box Engine::box() const { std::lock_guard<std::mutex> l(mx); return bx; }
@@ -303,7 +304,7 @@ void Engine::flip(int side, double t) {
 	for (double q : r) if (std::abs(t - q) < .1) return;                         // two flippers on one button count once
 	r.push_back(t); while (r.size() > 400) r.pop_front();
 	{ st.each([&](Tally &a) { (side ? a.flipsR : a.flipsL)++; }); }
-	lk.unlock();
+	lk.unlock(); state.flip(t);
 	emit("flip", side ? "right" : "left", t);
 }
 
@@ -320,8 +321,13 @@ void Engine::feedCrop(const uint8_t *px, int stride, double t, int gen) {
 	std::vector<Pt> weak;
 	for (int i = 0; i < ball->ow * ball->oh; i++) if (o[i] > .15f) (o[i] > .3f ? d : weak).push_back({f, ((i % ball->ow) * 4 + 2.) * sx + bx.x, ((i / ball->ow) * 4 + 2.) * sy + bx.y, o[i], cropN});
 	readFlippers(grays.back().g, t);
-	link(d, f); extend(weak, f); cropN++; if (inPlay(f)) ballSeen = t; if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
-	if (cropN % 6 == 0) judge(f, false);
+	link(d, f); extend(weak, f); cropN++; if (inPlay(f)) { ballSeen = t; state.ball(t); } if (!live.empty() && live[0]->q.size() > 5) ballMaybe = t;
+	if (cropN % 6 == 0) { judge(f, false); state.tick(t); }
+	if (cropN % 12 == 0 && heatOn) {                                           // a returned ball shows up here before it's back at the flippers
+		double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; int n = 0;
+		for (auto &s : path(t - .5, t)) if (!s.low) { n++; x0 = std::min(x0, s.x); x1 = std::max(x1, s.x); y0 = std::min(y0, s.y); y1 = std::max(y1, s.y); }
+		if (n > 2 && std::hypot(x1 - x0, y1 - y0) > std::max(left.L, right.L)) state.ball(t);
+	}
 	msCrop += (nowMs() - t0 - msCrop) * .05;
 }
 
@@ -443,6 +449,7 @@ void Engine::judge(double f, bool end) {
 			else { st.each([&](Tally &a) { a.drains[c.side]++; }); st.lastDrain = c.side; drainTimes.push_back(c.f / 60); if (drainTimes.size() > 50) drainTimes.pop_front(); }
 		}
 		emit(saved ? "saved" : "drain", c.side, c.f / 60, stats().player);
+		if (saved) state.saved(c.f / 60); else state.drain(c.f / 60, f / 60, false);
 		if (!saved) { int p, b; { std::lock_guard<std::mutex> l(mx); p = st.player; b = st.ball; } heat->drain(c.f / 60, c.side, p, b); ended = true; if (!screenKnown) { endAt = c.f / 60; newBall(c.f / 60); } }
 	}
 }
@@ -461,6 +468,14 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 	board->onPoints = [&](long long p, double) { std::lock_guard<std::mutex> l(mx); st.score = board->score; if (t - ballMaybe >= 5) return;
 		ballSeen = std::max((double)ballSeen, t); st.each([&](Tally &a) { a.points += p; }); };      // the score went up, so there's a ball in play even if we can't see it
 	board->onEvent = [&](const std::string &w, double at) {
+		if (w == "savetext") { state.saveText(at); return; }
+		// Reading the player or ball number for the first time isn't a change, it only means we couldn't read it before
+		bool sign = w == "bonus" || w == "next" || w == "newgame";
+		if (w == "player") sign = shownPlayer && board->player != shownPlayer;
+		if (w == "ball") sign = shownBall && board->ball != shownBall;
+		if (board->player) shownPlayer = board->player;
+		if (board->ball) shownBall = board->ball;
+		if (sign) state.display(at);
 		if (w == "saved") { std::lock_guard<std::mutex> l(mx); saves.push_back(at); if (saves.size() > 20) saves.pop_front(); return; }
 		if (w == "bonus") { screenKnown = true; board->ball = 0; bonusAt = at; endAt = at; newBall(at); std::lock_guard<std::mutex> l(mx); auto i = ballOf.find(st.player); if (i != ballOf.end() && i->second < 5) st.ball = ++i->second; }
 		else if (w == "ball") {
@@ -492,7 +507,7 @@ void Engine::feedScreen(const uint8_t *px, int stride, double t) {
 	// A bonus screen with no drain just before it means we missed the drain. Count it, but don't guess which way it went.
 	if (bonusAt > 0 && t - bonusAt > 8) {
 		bool seen = false; { std::lock_guard<std::mutex> l(mx); for (double q : drainTimes) seen |= q > bonusAt - 14 && q < bonusAt + 3; seen |= readyAt < 0 || bonusAt < readyAt + 15; if (!seen) { auto me = st.ballT; st.each([](Tally &a) { a.drains["unknown"]++; }); st.ballT = me; st.lastDrain = "unknown"; } }
-		if (!seen) { auto s = stats(); heat->drain(bonusAt, "unknown", s.player, s.ball); emit("drain", "unknown", bonusAt, s.player); } bonusAt = -1;
+		if (!seen) { auto s = stats(); heat->drain(bonusAt, "unknown", s.player, s.ball); emit("drain", "unknown", bonusAt, s.player); state.drain(bonusAt, t, true); } bonusAt = -1;
 	}
 	if (!heatOn) return;
 	if (t - flippersAt < 2) heat->screen(px, stride, t);
