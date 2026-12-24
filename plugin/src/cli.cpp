@@ -35,7 +35,7 @@ int wmain(int c, wchar_t **v) {
 		if (x.w) { b.resize((size_t)x.outW * x.outH * 4); shrink(f.data(), 1920, 1080, x.x, x.y, x.w, x.h, b.data(), x.outW, x.outH); e.feedCrop(b.data(), x.outW * 4, t, x.gen); }
 		auto h = e.fieldBox(); if (hf && h.w && n % 2 == 0) { z.resize((size_t)h.outW * h.outH * 4); shrink(f.data(), 1920, 1080, h.x, h.y, h.w, h.h, z.data(), h.outW, h.outH); e.feedField(z.data(), h.outW * 4, t, h.gen); }
 		if (n % 15 == 0) { shrink(f.data(), 1920, 1080, 0, 0, 1920, 1080, a.data(), 960, 540); e.feedWide(a.data(), 960 * 4, t); }
-		if (n % 30 == 0) e.feedScreen(f.data(), 1920 * 4, t);
+		if (n % 30 == 0) { e.feedScreen(f.data(), 1920 * 4, t); static long long was = -1; auto s = e.stats(); if (s.score != was) printf("score %.1f player %d %lld\n", t, s.player, was = s.score); }
 		if (tf) { fprintf(tf, "%d %.1f", n, e.flipperLength()); for (auto &l : e.trail()) { fprintf(tf, " |"); for (auto &q : l) fprintf(tf, " %.3f,%.0f,%.0f", q.t, q.x, q.y); } fprintf(tf, "\n"); }
 		n++;
 	}

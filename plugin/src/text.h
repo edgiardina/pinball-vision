@@ -7,20 +7,29 @@
 #include <vector>
 #include "net.h"
 namespace pv {
-struct Text { double x0, x1, y, r, ry, h; std::string s; float conf; };        // r, ry: middle of the right edge
+struct Text { double x0, x1, y, r, ry, h; std::string s; float conf; bool reel = false; };        // r, ry: middle of the right edge
 class TextReader {
 public:
 	TextReader(const std::wstring &dir, bool gpu);
-	std::vector<Text> read(const uint8_t *bgra, int stride);                 // 1920x1080
+	std::vector<Text> read(const uint8_t *bgra, int stride, double skip0 = 0, double skip1 = 0);      // 1920x1080. skip = left and right side of the playfield, no reels there
 	double ms = 0; int skipped = 0, reads = 0;
 private:
 	struct Quad { double cx, cy, ux, uy, hw, hh; };
+	// The score reels of an older game: single digits in a row with wide gaps. Too far apart for the text model to see one number, and often too small for it to see at all
+	struct Reels { double x, y, dx, dy, h; int n, seen, last, more[2] = {}, tries = 0, good = 0, moved = 0, zeros = 0, tail = 0; bool fixed = false; std::string was; };       // good = how many of the tries gave a clean number                   // middle of the first digit, step to the next one
+	struct Dot { double x, y, h; int n, last; }; std::vector<Dot> dots;       // places where a single digit was seen
+	std::vector<Reels> reels; int looks = 0, tile = 0, closeN = 0;
+	void findText(const uint8_t *px, int stride, double x0, double y0, double zoom, std::vector<Quad> &Q);
+	std::string readBox(const uint8_t *px, int stride, const Quad &q, float &conf);
+	void findReels(const std::vector<Text> &x, double skip0, double skip1);
+	Text readReels(const uint8_t *px, int stride, const Reels &r);
+	std::string runReader(Net &n, float &conf, bool digits = false);
 	struct Old { Quad q; std::vector<uint8_t> thumb; Text t; };
 	Net find; std::unique_ptr<Net> rd[2]; std::vector<std::string> chars; std::vector<Old> old;
 };
 // One spot on screen that shows a number
 struct Place {
-	double r, y, h; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
+	double r, y, h; bool reel = false; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
 	long long read(long long v, double t, bool ended);                                   // points gained, 0 if it restarted lower, -1 if nothing changed
 	bool steady(double t, double part = .7) const { return t - lastSeen < 12 && seen > part * (t - first) && seen > 6; }   // on screen most of the time, not a pop-up
 	bool isScore() const { return up >= 3 && up >= 3 * down && up >= 4 * dips && cur >= 100; }
