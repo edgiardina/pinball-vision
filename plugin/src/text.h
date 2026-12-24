@@ -43,7 +43,7 @@ public:
 	bool tracking() const { return active >= 0; }
 private:
 	void number(double t); std::vector<int> group(double t, bool loose) const, layout(double t) const; bool layout0(double t) const; void guessNext(double t), told(int player, double t, double within); int biggest(const std::vector<Text> &x, double px0, double px1, long long &value) const;
-	std::vector<Place> P; int active = -1, bc = 0, bn = 0, bonusN = 0; double bonusT = -1e9, savedT = -1e9, saveT = -1e9, bonusSeen = -1e9; bool endedSince = false; double endT = -1e9; int numCand = 0, numN = 0, guess = -1, guessed = 0, top = 0, said = 0, saidN = 0, toldP = 0, most = 0; double saidT = -1e9;  double guessT = -1e9; bool drained = false;
+	std::vector<Place> P; int active = -1, bc = 0, bn = 0, bonusN = 0; double bonusT = -1e9, savedT = -1e9, saveT = -1e9, bonusSeen = -1e9; bool endedSince = false; double endT = -1e9; int numCand = 0, numN = 0, guess = -1, guessed = 0, top = 0, said = 0, saidN = 0, toldP = 0, most = 0; double saidT = -1e9, reelT = -1e9; int reelN = 0; double guessT = -1e9; bool drained = false;
 	mutable std::vector<int> four;                                            // the last complete 2 x 2 or 1 x 4 set of displays
 };
 }

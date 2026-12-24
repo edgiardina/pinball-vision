@@ -241,8 +241,11 @@ int Board::biggest(const std::vector<Text> &X, double px0, double px1, long long
 }
 void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, double py0, bool ended) {
 	if (ended) endedSince = drained = true, endT = t;
+	for (auto &x : X) if (x.reel && x.conf > .9f) { if (t - reelT > 30) reelN = 0; if (t != reelT) reelN++; reelT = t; }
+	bool reelGame = reelN > 15 && t - reelT < 30;
 	long long big = -1;
-	if (int v = biggest(X, px0, px1, big)) {
+	if (int v = t - reelT < 30 ? 0 : biggest(X, px0, px1, big)) {      // that's for dot matrix displays, and numbers in the art of a reel game can look like one
+		
 		told(v, t, 20); if (v == toldP && v == player && big > 0 && layout0(t)) { if (big >= bigWas && big < bigWas * 1.5 && big > score) score = big; bigWas = big; }        // seen twice, so not a misread
 	}
 	long long before = score; int who = player;
@@ -270,6 +273,7 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 		if (x.reel) { int was = p.len; p.len = (int)d.size(); if (was && was != p.len) { p.cur = std::stoll(d); p.last = p.lastSeen = t; if (i == active) score = p.cur; continue; } }      // found another reel of the same score, nobody scored that
 		 p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT > 10 && t - endT < 60);                  // the next ball can't score any sooner, and bonus counts use the same spot on some games
 		if (g > 0 && i == guess) { active = i; guess = -1; guessed = 0; endedSince = drained = false; score = p.cur; if (onPoints) onPoints(p.cur - p.before, t); continue; }        // guessed right
+		if (reelGame && !p.reel && i != active) continue;                       // reels seen from the side can look like some other number. No score is better than a wrong one
 		bool ours = false; if (g > 0 && active >= 0 && i != active && p.cur >= 100 && p.up > 1 && p.up > p.down && t - P[active].last > 4) for (int q : layout(t)) ours |= q == i;        // one of this game's displays, even if we missed the drain
 		if (g < 0 || (!p.isScore() && !ours) || (!p.reel && active >= 0 && P[active].reel)) continue;                 // once a game's reels are found, no other number is the score
 		if (guess >= 0) { if (i == active && t - guessT < 8) drained = true; guess = -1; turned = true; player = 0; }                                           // guessed wrong, or the bonus wasn't done yet
