@@ -29,7 +29,7 @@ private:
 };
 // One spot on screen that shows a number
 struct Place {
-	double r, y, h; bool reel = false; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
+	double r, y, h; bool reel = false; int len = 0; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
 	long long read(long long v, double t, bool ended);                                   // points gained, 0 if it restarted lower, -1 if nothing changed
 	bool steady(double t, double part = .7) const { return t - lastSeen < 12 && seen > part * (t - first) && seen > 6; }   // on screen most of the time, not a pop-up
 	bool isScore() const { return up >= 3 && up >= 3 * down && up >= 4 * dips && cur >= 100; }
