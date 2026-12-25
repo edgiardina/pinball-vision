@@ -7,7 +7,7 @@
 #include <vector>
 #include "net.h"
 namespace pv {
-struct Text { double x0, x1, y, r, ry, h; std::string s; float conf; bool reel = false; };        // r, ry: middle of the right edge
+struct Text { double x0, x1, y, r, ry, h; std::string s; float conf; bool reel = false, moved = false; };        // r, ry: middle of the right edge
 class TextReader {
 public:
 	TextReader(const std::wstring &dir, bool gpu);
@@ -16,7 +16,7 @@ public:
 private:
 	struct Quad { double cx, cy, ux, uy, hw, hh; };
 	// The score reels of an older game: single digits in a row with wide gaps. Too far apart for the text model to see one number, and often too small for it to see at all
-	struct Reels { double x, y, dx, dy, h; int n, seen, last, more[2] = {}, looked[2] = {}, digits[2] = {}, tries = 0, good = 0, moved = 0, zeros = 0, tail = 0; bool fixed = false; std::string was; };       // good = how many of the tries gave a clean number                   // middle of the first digit, step to the next one
+	struct Reels { double x, y, dx, dy, h; int n, seen, last, more[2] = {}, looked[2] = {}, digits[2] = {}, tries = 0, good = 0, moved = 0, zeros = 0, tail = 0; bool fixed = false, shifted = false; int rough = 0, hold = 0; std::string was; };       // good = how many of the tries gave a clean number                   // middle of the first digit, step to the next one
 	struct Dot { double x, y, h; int n, last; }; std::vector<Dot> dots;       // places where a single digit was seen
 	std::vector<Reels> reels; int looks = 0, tile = 0, closeN = 0; size_t tested = 0;
 	void findText(const uint8_t *px, int stride, double x0, double y0, double zoom, std::vector<Quad> &Q);
@@ -30,6 +30,8 @@ private:
 // One spot on screen that shows a number
 struct Place {
 	double r, y, h; bool reel = false; int len = 0; long long cur = -1, cand = -1, before = 0, was = 0; int n = 0, up = 0, down = 0, dips = 0, seen = 0; double last = -1e9, lastSeen = 0, first = 0; std::vector<long long> low;
+	long long full = 0, leap = 0; int rolled = 0, rolling = 0, hit = 0, miss = 0, zeros = 0; bool dark = false, reset = false;      // for score reels, see roll()
+	long long roll(long long v, long long M, bool light);
 	long long read(long long v, double t, bool ended);                                   // points gained, 0 if it restarted lower, -1 if nothing changed
 	bool steady(double t, double part = .7) const { return t - lastSeen < 12 && seen > part * (t - first) && seen > 6; }   // on screen most of the time, not a pop-up
 	bool isScore() const { return up >= 3 && up >= 3 * down && up >= 4 * dips && cur >= 100; }

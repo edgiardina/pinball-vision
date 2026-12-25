@@ -221,6 +221,8 @@ You can show one value in a text source, or make your own overlay in HTML. The [
 - If the ball save light flashes when the ball drains, the ball counts as a save and not as a drain. If the game then shows that the ball is over, the plugin changes the save to a drain.
 - The score shows after it increases a few times. This frequently takes 10 to 40 seconds.
 - The plugin can read the score reels of many older games. On some games, the digits are too near each other and the plugin cannot read them. Jacks Open is one of these games.
+- When score reels go past their highest number and start again at zero, the plugin adds the missing digit. For example, 98,370 and then 03,370 shows as 103,370. If the game has a "100,000" light near the reels, the plugin uses that light too. If you start the plugin after the reels started again, the score is 100,000 points too low until the next game.
+- If score reels stay at zero for approximately 6 seconds, the plugin starts a new game and sets the "This game" stats to zero.
 - On games with four score displays, a change of player shows a few seconds after the drain. If the plugin does not see the drain, the change shows after the new player scores.
 - On games with one display, a change of player shows when the game shows all the scores. This can take 10 to 20 seconds.
 

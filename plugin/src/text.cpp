@@ -75,7 +75,7 @@ void TextReader::findReels(const std::vector<Text> &X, double skip0, double skip
 		double off = 0; for (auto &q : v) off = std::max(off, std::hypot(q.second.x - r.x - r.dx * q.first, q.second.y - r.y - r.dy * q.first)); if (off > .3 * r.h + .06 * r.dx || r.dx > 3.3 * r.h) continue;
 		bool known = false; for (auto &o : reels) {      // the same row again, maybe with a digit more or less
 			double at = (r.x + r.dx * (r.n - 1) / 2 - o.x) / o.dx; if (at < -1 || at > o.n || std::abs(r.y + r.dy * (r.n - 1) / 2 - o.y - o.dy * at) > .8 * o.h) continue; known = true;
-			if (!o.fixed && (r.n > o.n || (r.n == o.n && o.seen < 4))) { int s = o.seen; o = r; o.seen = s; } if (looks != o.last) { o.seen++; o.last = looks; } break;
+			if (!o.fixed && (r.n > o.n || (r.n == o.n && o.seen < 4))) { int s = o.seen; bool moved = o.shifted || (r.n == o.n && std::max(std::abs(r.x - o.x), std::abs(r.x + r.dx * (r.n - 1) - o.x - o.dx * (o.n - 1))) > .15 * o.dx); o = r; o.seen = s; o.shifted = moved; } if (looks != o.last) { o.seen++; o.last = looks; } break;
 		}
 		if (!known && reels.size() < 12) { r.last = looks; reels.push_back(r); }
 	}
@@ -132,7 +132,7 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 		for (auto &ref : reels) if (sure(ref) && ref.n == full) for (auto &d : dots) for (auto &e : dots) {
 			double w = e.x - d.x; int k = (int)std::lround(w / ref.dx); if (k < 1 || k >= ref.n || std::abs(w / k - ref.dx) > .12 * ref.dx || std::abs(e.y - d.y) > .25 * w || std::abs(d.h - ref.h) > .45 * ref.h || std::abs(e.h - ref.h) > .45 * ref.h) continue;
 			for (int i = 0; i + k < ref.n; i++) {
-				Reels a; a.dx = w / k; a.dy = (e.y - d.y) / k; a.x = d.x - a.dx * i; a.y = d.y - a.dy * i; a.h = ref.h; a.n = ref.n; a.seen = 2; a.last = looks; bool ok = true;
+				Reels a; a.dx = w / k; a.dy = (e.y - d.y) / k; a.x = d.x - a.dx * i; a.y = d.y - a.dy * i; a.h = ref.h; a.n = ref.n; a.rough = 2; a.hold = k == 1 ? 20 : k == 2 ? 8 : 0; a.seen = 2; a.last = looks; bool ok = true;
 				for (auto &r : reels) if (r.n >= ref.n) { double at = (a.x + a.dx * (a.n - 1) / 2 - r.x) / r.dx; if (at > -1 && at < r.n) { if (std::abs(a.y + a.dy * (a.n - 1) / 2 - r.y - r.dy * at) < 1.2 * r.h) ok = false; else if (r.good > 5 && std::abs(a.x - r.x) > .6 * r.dx) ok = false; } }      // that row is known, or this one doesn't line up with the row above or below
 				if (ok) tests.push_back(a);
 			}
@@ -142,6 +142,20 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 		if (top > .95f) {
 			reels.erase(std::remove_if(reels.begin(), reels.end(), [&](const Reels &r) { return r.n < win.n && std::abs(r.y - win.y) < 1.5 * win.h && r.x > win.x - win.dx && r.x < win.x + win.dx * win.n; }), reels.end()); reels.push_back(win);
 		}
+	}
+	// Two digits only give a rough spacing, and at the far end that's enough to cut a 9 in half. So fit the row again with each new digit
+	for (auto &r : reels) if (r.rough) {
+		int k = 0; double si = 0, sii = 0, sx = 0, sy = 0, sxi = 0, syi = 0; r.hold--;
+		for (int i = 0; i < r.n; i++) {
+			const Dot *b = nullptr; double px = r.x + r.dx * i, py = r.y + r.dy * i; auto off = [&](const Dot &d) { return std::abs(d.x - px); };
+			for (auto &d : dots) if (off(d) < .42 * r.dx && std::abs(d.y - py) < .4 * r.h && std::abs(d.h - r.h) < .45 * r.h && (!b || off(d) < off(*b))) b = &d;
+			if (b) k++, si += i, sii += i * i, sx += b->x, sy += b->y, sxi += b->x * i, syi += b->y * i;
+		}
+		if (k <= r.rough) continue;
+		double e = k * sii - si * si, dx = (k * sxi - si * sx) / e, dy = (k * syi - si * sy) / e; r.rough = k; r.hold = 0;
+		// Leave a row that's nearly right alone. It reads fine, and even a small move can bring something next to the reels into view that looks like one more digit
+		double x0 = (sx - dx * si) / k, off = std::max(std::abs(x0 - r.x), std::abs(x0 + dx * (r.n - 1) - r.x - r.dx * (r.n - 1)));
+		if (off > .125 * r.dx && std::abs(dx - r.dx) < .15 * r.dx) { r.dx = dx; r.dy = dy; r.x = x0; r.y = (sy - dy * si) / k; r.was.clear(); r.shifted = true; }
 	}
 	for (auto &r : reels) if (r.seen > 1) {
 		bool maybe = false;       // there could be another digit, and a score without it would be ten times too low. Glare can also hide one, so a row shorter than another player's doesn't count
@@ -161,7 +175,7 @@ std::vector<Text> TextReader::read(const uint8_t *px, int stride, double skip0, 
 		Text t = readReels(px, stride, r); double y0 = std::min(t.y, t.ry) - r.h; R.erase(std::remove_if(R.begin(), R.end(), [&](Text &q) { double c = (q.x0 + q.x1) / 2; return !q.reel && c > t.x0 && c < t.x1 && q.y > y0 && q.y < y0 + 2 * r.h + std::abs(r.dy) * r.n; }), R.end());
 		if (getenv("PV_REELS")) fprintf(stderr, "%d x%.0f y%.0f dx%.1f h%.0f n%d seen%d: %s %.2f\n", looks, r.x, r.y, r.dx, r.h, r.n, r.seen, t.s.c_str(), t.conf);
 		bool ok = right(t, r.n); r.tries++; r.good += ok; if (r.tries > 200) { r.tries /= 2; r.good /= 2; }
-		if (ok && !maybe && r.n >= std::max(most, full) && r.good > .3 * r.tries) R.push_back(t);
+		if (ok && !maybe && r.hold <= 0 && r.n >= std::max(most, full) && r.good > .3 * r.tries) { t.moved = r.shifted; r.shifted = false; R.push_back(t); }
 		if (!ok) continue; char a = t.s[0], z = t.s.back();      // the 1 of "1UP" right next to the reels isn't part of the score
 		if (r.was.size() == t.s.size() && r.was != t.s) { r.moved = std::max(0, r.moved + (t.s > r.was ? 1 : -1)); r.tail = z != '0' && z == r.was.back() ? r.tail + 1 : 0; } r.was = t.s;
 		bool first = a > '0' && a < '5' && t.s.find_first_not_of('0', 1) == std::string::npos, end = z > '0' && z < '5' && t.s.find_first_not_of('0') == t.s.size() - 1; r.zeros = first || end ? r.zeros + 1 : 0;
@@ -180,13 +194,24 @@ long long Place::read(long long v, double t, bool ended) {
 	if (v == cur) { for (size_t i = 1; i < low.size(); i++) if (low[i] == low[i - 1]) { dips++; break; } low.clear(); return -1; }        // went down and came back: not a score
 	if (v > cur) {
 		double j = (double)v / std::max(cur, 1LL); int need = j < 1.5 || cur < 1000 || v - cur < 10000 ? 2 : j < 5 ? 3 : 5;               // big jumps are often a misread extra digit
-		if (n < need) return -1; if (t - last > 20) before = cur; long long g = v - cur; cur = v; up++; last = t; low.clear(); return g;
+		if (full && v - cur > full / 5) need = 6;                                  // the reels of a new game spin past high numbers on their way to 0
+		if (n < need) return -1; if (t - last > 20) before = cur; long long g = v - cur; if (full && g > full / 5) leap = g; cur = v; up++; last = t; low.clear(); return g;
 	}
 	if (lost(v, cur)) return -1;                                                  // a still display repeats the same misread for as long as you like
 	low.erase(std::remove_if(low.begin(), low.end(), [&](long long q) { return q > v; }), low.end()); low.push_back(v);                  // lower and climbing by itself: new game, or another player on a shared display
 	if (low.size() >= (ended ? 8 : 40)) {                                // without a ball ending first it's nearly always a misread digit
 		 was = cur; cur = before = v; down++; low.clear(); last = t; return 0; }
 	return -1;
+}
+// Score reels start over at 0 after 99,990. Turns what they show into the real score. M is where they start over, `light` is whether a "100,000" is readable next to them.
+long long Place::roll(long long v, long long M, bool light) {
+	// The text is printed on the glass, so it only counts as a light if it wasn't readable before
+	if (light) hit++, miss = 0; else if (++miss >= 10) dark = true, hit = 0;
+	bool lit = dark && hit >= 2; long long shown = cur - rolled * M; zeros = v ? 0 : zeros + 1; full = M;
+	if (zeros >= 12 && !lit) reset = true, rolled = 0;                             // a new game waits at 0, a score only passes it
+	bool over = cur >= 0 && !reset && v < shown && ((v && ((shown >= .9 * M && v < .1 * M) || (shown > .85 * M && v + M - shown < .15 * M))) || (lit && !rolled));
+	rolling = over ? rolling + 1 : 0; if (rolling >= (lit ? 2 : 3)) rolled++, rolling = 0;
+	return v + rolled * M;
 }
 static std::string upper(const std::string &s) { std::string u; for (char c : s) if (c != ' ') u += (char)toupper((unsigned char)c); return u; }
 // The displays that belong together, one for each player, in reading order
@@ -259,8 +284,9 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 	if (ended) endedSince = drained = true, endT = t;
 	for (auto &x : X) if (x.reel && x.conf > .9f) { if (t - reelT > 30) reelN = 0; if (t != reelT) reelN++; reelT = t; }
 	bool reelGame = reelN > 15 && t - reelT < 30;
+	if (reelGame && toldP) { toldP = 0; bigWas = -1; if (active < 0 || !P[active].reel) score = -1; }      // that was art, not a display
 	long long big = -1;
-	if (int v = t - reelT < 30 ? 0 : biggest(X, px0, px1, big)) {      // that's for dot matrix displays, and numbers in the art of a reel game can look like one
+	if (int v = t - reelT < 30 || px1 <= px0 ? 0 : biggest(X, px0, px1, big)) {      // that's for dot matrix displays, and numbers in the art of a reel game can look like one. So can the ones on the playfield, until we know where that is
 		told(v, t, 20); if (v == toldP && v == player && big > 0 && layout0(t)) { if (big >= bigWas && big < bigWas * 1.5 && big > score) score = big; bigWas = big; }        // seen twice, so not a misread
 	}
 	long long before = score; int who = player;
@@ -283,10 +309,26 @@ void Board::feed(const std::vector<Text> &X, double t, double px0, double px1, d
 		int i = -1; for (size_t j = 0; j < P.size() && i < 0; j++) if (std::abs(P[j].y - x.ry) < .7 * P[j].h && std::abs(P[j].r - x.r) < 1.3 * P[j].h) i = (int)j;
 		if (i < 0) { if (P.size() > 300) P.erase(std::remove_if(P.begin(), P.end(), [&](Place &p) { return !p.isScore() && t - p.lastSeen > 60; }), P.end()), active = guess = -1, four.clear(); P.push_back({x.r, x.ry, std::max(8., x.h), x.reel}); P.back().first = t; i = (int)P.size() - 1; }
 		int same = 0; if (d.size() > 3) for (auto &o : X) same += o.conf > .6f && std::abs(o.h - x.h) < .35 * x.h && std::hypot(o.r - x.r, o.ry - x.ry) > 3 * x.h && [&] { std::string e; for (char c : o.s) if (isdigit((unsigned char)c)) e += c; return e == d; }();
+		long long v = std::stoll(d), raw = v;
+		if (x.reel) {
+			long long M = 1; for (char c : d) M *= 10, (void)c;
+			bool light = false; for (auto &o : X) if (!o.reel && o.conf > .6f) {
+				std::string e; for (char c : o.s) if (c != '.' && c != ',' && c != ' ') e += c == 'O' || c == 'o' ? '0' : c;
+				double cx = (o.x0 + o.x1) / 2; if (cx < x.x0 - x.h || cx > x.x1 + 3 * x.h || std::abs(o.y - x.y) > 3.5 * x.h) continue;
+				light |= e == std::to_string(M) || e == std::string(d.size(), '0');                       // the thin 1 gets lost now and then
+			}
+			if (x.moved || (P[i].len && P[i].len != (int)d.size())) P[i].rolled = P[i].rolling = 0;                  // found another reel, so it rolls over somewhere else
+			bool was = P[i].reset; v = P[i].roll(v, M, light);
+			if (P[i].reset && !was) {      // all zeros for a while: the next game
+				Place &p = P[i]; bool played = p.cur > 0; p.was = p.cur; p.cur = p.before = p.cand = 0; p.n = 2; p.low.clear(); p.last = p.lastSeen = t; p.reset = false; p.zeros = -1000000;
+				if (played && i == active) { score = 0; top = 0; if (onEvent) onEvent("newgame", t); } continue;
+			}
+		}
 		if (same && std::to_string(P[i].cur) != d) continue;                                                     // the high score, shown on every display between games
 		Place &p = P[i]; p.reel |= x.reel;
-		if (x.reel) { int was = p.len; p.len = (int)d.size(); if (was && was != p.len) { p.cur = std::stoll(d); p.last = p.lastSeen = t; if (i == active) score = p.cur; continue; } }      // found another reel of the same score, nobody scored that
-		 p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(std::stoll(d), t, t - endT > 10 && t - endT < 60);                  // the next ball can't score any sooner, and bonus counts use the same spot on some games
+		if (x.reel) { int was = p.len; p.len = (int)d.size(); if (was && (was != p.len || x.moved)) { if (x.moved && i == active && p.leap && std::abs(p.cur - raw - p.leap) < p.full / 10 && onPoints) onPoints(-p.leap, t); p.leap = 0; p.cur = std::stoll(d); p.last = p.lastSeen = t; if (i == active) score = p.cur; continue; } }      // found another reel of the same score, nobody scored that. Or the row was a bit off, and a jump it made goes back
+		 p.r += .1 * (x.r - p.r); p.y += .1 * (x.ry - p.y); long long g = p.read(v, t, t - endT > 10 && t - endT < 60);      // the next ball can't score any sooner, and bonus counts use the same spot on some games
+		if (x.reel && !g && p.rolled && p.hit < 2) p.rolled = 0, p.cur = p.before = raw;                 // it went down with no light on, so that was a new game
 		if (g > 0 && i == guess) { active = i; guess = -1; guessed = 0; endedSince = drained = false; score = p.cur; if (onPoints) onPoints(p.cur - p.before, t); continue; }        // guessed right
 		if (reelGame && !p.reel && i != active) continue;                       // reels seen from the side can look like some other number. No score is better than a wrong one
 		bool ours = false; if (g > 0 && active >= 0 && i != active && p.cur >= 100 && p.up > 1 && p.up > p.down && t - P[active].last > 4) for (int q : layout(t)) ours |= q == i;        // one of this game's displays, even if we missed the drain
